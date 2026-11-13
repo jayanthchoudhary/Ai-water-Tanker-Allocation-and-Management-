@@ -58,10 +58,11 @@ def run_allocation(
     """
     AI Allocation Engine:
     1. Fetch all pending orders sorted by priority score (desc)
-    2. Fetch all available tankers with their assigned drivers
+    2. Fetch all available tankers and drivers
     3. For each order, find the nearest available tanker that can fulfil the volume
-    4. Create Allocation + Delivery records
-    5. Update order/tanker/driver status
+    4. Dynamically pair with an available driver if unassigned
+    5. Create Allocation + Delivery records
+    6. Update order/tanker/driver status in real-time
     """
     pending_orders = (
         db.query(Order)
@@ -73,20 +74,27 @@ def run_allocation(
 
     available_tankers = (
         db.query(Tanker)
-        .filter(Tanker.status == "available", Tanker.assigned_driver_id.isnot(None))
+        .filter(Tanker.status == "available")
+        .all()
+    )
+
+    available_drivers = (
+        db.query(Driver)
+        .filter(Driver.availability_status == "available")
         .all()
     )
 
     results = []
     used_tanker_ids = set()
+    used_driver_ids = set()
 
     for order in pending_orders:
         delivery_loc = order.delivery_location
-        if not delivery_loc:
-            results.append({"order_id": order.id, "status": "no_location"})
-            continue
+        # Fallback to Chennai center coords if no coordinates on record
+        dest_lat = float(delivery_loc.latitude) if (delivery_loc and delivery_loc.latitude) else 13.0827
+        dest_lon = float(delivery_loc.longitude) if (delivery_loc and delivery_loc.longitude) else 80.2707
 
-        # Find nearest available tanker with sufficient capacity
+        # 1. Find nearest available tanker with sufficient capacity
         best_tanker = None
         best_dist = float("inf")
 
@@ -96,33 +104,65 @@ def run_allocation(
             if tanker.capacity_litres < order.quantity_litres:
                 continue
 
-            t_lat = tanker.current_latitude or (tanker.current_location.latitude if tanker.current_location else None)
-            t_lon = tanker.current_longitude or (tanker.current_location.longitude if tanker.current_location else None)
-            if not t_lat or not t_lon:
-                continue
+            t_lat = float(tanker.current_latitude) if tanker.current_latitude else 13.0758
+            t_lon = float(tanker.current_longitude) if tanker.current_longitude else 80.2701
 
-            dist = _haversine(t_lat, t_lon, delivery_loc.latitude, delivery_loc.longitude)
+            dist = _haversine(t_lat, t_lon, dest_lat, dest_lon)
             if dist < best_dist:
                 best_dist = dist
                 best_tanker = tanker
 
         if not best_tanker:
-            results.append({"order_id": order.id, "status": "insufficient_resources"})
+            results.append({
+                "order_id": order.id,
+                "order_code": f"ORD-2026-{order.id:03d}",
+                "customer_name": order.customer.user.name if (order.customer and order.customer.user) else "Customer",
+                "order_priority": order.priority,
+                "order_quantity": order.quantity_litres,
+                "status": "insufficient_capacity",
+                "reason": f"No available tanker with capacity >= {order.quantity_litres:,} L",
+            })
             continue
 
-        driver = db.query(Driver).filter(Driver.id == best_tanker.assigned_driver_id).first()
-        if not driver or driver.availability_status != "available":
-            results.append({"order_id": order.id, "status": "driver_unavailable"})
+        # 2. Find driver for this tanker
+        driver = None
+        if best_tanker.assigned_driver_id and best_tanker.assigned_driver_id not in used_driver_ids:
+            driver = db.query(Driver).filter(
+                Driver.id == best_tanker.assigned_driver_id,
+                Driver.availability_status == "available"
+            ).first()
+
+        # If no assigned driver, dynamically pair with an available driver
+        if not driver:
+            for d in available_drivers:
+                if d.id not in used_driver_ids:
+                    driver = d
+                    break
+
+        if not driver:
+            results.append({
+                "order_id": order.id,
+                "order_code": f"ORD-2026-{order.id:03d}",
+                "customer_name": order.customer.user.name if (order.customer and order.customer.user) else "Customer",
+                "order_priority": order.priority,
+                "order_quantity": order.quantity_litres,
+                "tanker_id": best_tanker.id,
+                "tanker_code": f"TK-{best_tanker.id:03d}",
+                "tanker_vehicle": best_tanker.vehicle_number,
+                "tanker_capacity": best_tanker.capacity_litres,
+                "status": "no_driver_available",
+                "reason": "Fleet has no available commercial drivers. Please register a driver account.",
+            })
             continue
 
-        # Compute score: normalize distance (lower = better), combine with priority
+        # 3. Compute AI match scores
         dist_score = max(0, 1 - best_dist / 100)
         p_score = _priority_score(order) / 12  # max = 12 (critical + emergency)
         cap_score = min(1, order.quantity_litres / best_tanker.capacity_litres)
         alloc_score = round((p_score * 0.4 + dist_score * 0.4 + cap_score * 0.2), 4)
-        travel_min = int((best_dist / 40) * 60)  # assume avg 40 km/h
+        travel_min = max(10, int((best_dist / 40) * 60))  # assume avg 40 km/h
 
-        # Create allocation
+        # 4. Create allocation record
         allocation = Allocation(
             order_id=order.id,
             tanker_id=best_tanker.id,
@@ -140,7 +180,7 @@ def run_allocation(
         db.add(allocation)
         db.flush()
 
-        # Create delivery
+        # 5. Create delivery record
         delivery = Delivery(
             order_id=order.id,
             allocation_id=allocation.id,
@@ -151,28 +191,47 @@ def run_allocation(
         )
         db.add(delivery)
 
-        # Update statuses
+        # 6. Update entity statuses
         prev_status = order.status
         order.status = "allocated"
         best_tanker.status = "in_transit"
         driver.availability_status = "on_duty"
         used_tanker_ids.add(best_tanker.id)
+        used_driver_ids.add(driver.id)
 
         db.add(OrderStatusHistory(
             order_id=order.id,
             previous_status=prev_status,
             new_status="allocated",
             changed_by=current_user.id,
-            change_reason="AI allocation engine assigned tanker",
+            change_reason="AI allocation engine assigned tanker and driver",
         ))
 
+        driver_user = driver.user.name if driver.user else f"Driver #{driver.id}"
         results.append({
+            "allocation_id": allocation.id,
             "order_id": order.id,
-            "status": "allocated",
+            "order_code": f"ORD-2026-{order.id:03d}",
+            "customer_name": order.customer.user.name if (order.customer and order.customer.user) else "Customer",
+            "order_priority": order.priority,
+            "order_quantity": order.quantity_litres,
+            "is_emergency": order.is_emergency,
             "tanker_id": best_tanker.id,
+            "tanker_code": f"TK-{best_tanker.id:03d}",
+            "tanker_vehicle": best_tanker.vehicle_number,
+            "tanker_capacity": best_tanker.capacity_litres,
             "driver_id": driver.id,
+            "driver_name": driver_user,
             "distance_km": round(best_dist, 2),
+            "estimated_travel_min": travel_min,
+            "status": "allocated",
             "allocation_score": alloc_score,
+            "factors": {
+                "priorityScore": int(p_score * 100),
+                "distanceScore": int(dist_score * 100),
+                "capacityMatch": int(cap_score * 100),
+                "availability": 100,
+            },
         })
 
     db.commit()

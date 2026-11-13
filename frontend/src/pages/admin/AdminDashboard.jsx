@@ -2,14 +2,18 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ClipboardList, Clock, Truck, Package, AlertTriangle, Droplets,
-  Plus, Zap, Eye, ArrowRight, TrendingUp
+  Plus, Zap, Eye, ArrowRight, TrendingUp, BellRing
 } from 'lucide-react';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import KpiCard from '../../components/common/KpiCard';
 import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
 import LoadingState from '../../components/common/LoadingState';
+import EmergencyNotificationPopup from '../../components/common/EmergencyNotificationPopup';
 import { mockDashboardStats, mockOrders, mockDeliveries, mockPredictions, mockTankers } from '../../data/mockData';
+import orderApi from '../../services/orderApi';
+import analyticsApi from '../../services/analyticsApi';
+import { mapBackendOrder } from '../../utils/orderMapper';
 
 const ORDER_STATUS_COLORS = {
   pending: '#d97706',
@@ -21,29 +25,83 @@ const ORDER_STATUS_COLORS = {
 };
 
 export default function AdminDashboard() {
-  const [stats, setStats] = useState(null);
+  const [stats, setStats] = useState(mockDashboardStats);
+  const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [activeEmergencyAlert, setActiveEmergencyAlert] = useState(null);
+  const [alertDismissed, setAlertDismissed] = useState(false);
 
   useEffect(() => {
-    // Simulate API call
-    setTimeout(() => {
-      setStats(mockDashboardStats);
-      setLoading(false);
-    }, 400);
+    const loadDashboardData = async () => {
+      try {
+        // 1. Fetch real stats from database
+        const [statsRes, ordersRes] = await Promise.allSettled([
+          analyticsApi.getDashboardStats(),
+          orderApi.getAll(),
+        ]);
+
+        if (statsRes.status === 'fulfilled' && statsRes.value?.data) {
+          const s = statsRes.value.data;
+          setStats({
+            totalOrders: s.orders?.total ?? mockDashboardStats.totalOrders,
+            pendingOrders: s.orders?.pending ?? mockDashboardStats.pendingOrders,
+            availableTankers: s.fleet?.available ?? mockDashboardStats.availableTankers,
+            totalTankers: s.fleet?.total ?? mockDashboardStats.totalTankers,
+            activeDeliveries: s.orders?.active_deliveries ?? mockDashboardStats.activeDeliveries,
+            emergencyOrders: s.orders?.emergency ?? mockDashboardStats.emergencyOrders,
+            todaysDemand: mockDashboardStats.todaysDemand,
+          });
+        }
+
+        if (ordersRes.status === 'fulfilled' && ordersRes.value?.data) {
+          const raw = ordersRes.value.data.orders || (Array.isArray(ordersRes.value.data) ? ordersRes.value.data : []);
+          if (raw.length > 0) {
+            setOrders(raw.map(mapBackendOrder));
+          } else {
+            setOrders([]);
+          }
+        } else {
+          setOrders([]);
+        }
+      } catch (err) {
+        console.warn('[AdminDashboard] Loading fallback data:', err);
+        setOrders([]);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadDashboardData();
   }, []);
 
+  // Auto-detect and trigger emergency order popup notification for 5-10s
+  useEffect(() => {
+    if (!loading && !alertDismissed) {
+      // Find pending emergency order from real orders
+      const pendingEmergency = orders.find(o => o.isEmergency && o.status === 'pending') || orders.find(o => o.isEmergency);
+      if (pendingEmergency) {
+        const timer = setTimeout(() => {
+          setActiveEmergencyAlert(pendingEmergency);
+        }, 700);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [loading, alertDismissed, orders]);
+
   if (loading) return <LoadingState message="Loading dashboard..." fullPage />;
+
+  const displayOrders = orders;
 
   // Chart data
   const demandChartData = mockPredictions.daily.slice(0, 7);
   const orderStatusData = Object.entries(
-    mockOrders.reduce((acc, o) => { acc[o.status] = (acc[o.status] || 0) + 1; return acc; }, {})
+    displayOrders.reduce((acc, o) => { acc[o.status] = (acc[o.status] || 0) + 1; return acc; }, {})
   ).map(([name, value]) => ({ name: name.replace(/_/g, ' '), value }));
 
   const tankerUtilData = mockTankers.map(t => ({ name: t.id, utilization: t.utilization }));
 
-  const recentOrders = [...mockOrders].sort((a, b) => new Date(b.requestDate) - new Date(a.requestDate)).slice(0, 5);
-  const emergencyOrders = mockOrders.filter(o => o.isEmergency);
+  const recentOrders = [...displayOrders].sort((a, b) => new Date(b.requestDate) - new Date(a.requestDate)).slice(0, 5);
+  const emergencyOrders = displayOrders.filter(o => o.isEmergency);
   const activeDeliveries = mockDeliveries.filter(d => ['in_transit', 'assigned', 'picked_up'].includes(d.status));
 
   return (
@@ -185,9 +243,22 @@ export default function AdminDashboard() {
         <div className="space-y-4">
           {/* Emergency Orders */}
           <div className="card border-red-200">
-            <div className="card-header bg-red-50/50 flex items-center gap-2">
-              <AlertTriangle size={16} className="text-red-500" />
-              <h3 className="text-sm font-semibold text-red-800">Emergency Orders ({emergencyOrders.length})</h3>
+            <div className="card-header bg-red-50/50 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle size={16} className="text-red-500" />
+                <h3 className="text-sm font-semibold text-red-800">Emergency Orders ({emergencyOrders.length})</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = emergencyOrders[0] || displayOrders[0] || null;
+                  if (target) setActiveEmergencyAlert(target);
+                }}
+                className="text-[11px] text-red-700 hover:text-red-900 bg-red-100 hover:bg-red-200 border border-red-200/80 px-2 py-0.5 rounded font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                title="Preview emergency popup notification (8s)"
+              >
+                <BellRing size={12} className="animate-bounce" /> Test Alert
+              </button>
             </div>
             <div className="divide-y divide-gray-100">
               {emergencyOrders.length === 0 ? (
@@ -255,6 +326,16 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Floating 8-Second Emergency Alert Notification Popup */}
+      <EmergencyNotificationPopup
+        order={activeEmergencyAlert}
+        duration={8000}
+        onClose={() => {
+          setActiveEmergencyAlert(null);
+          setAlertDismissed(true);
+        }}
+      />
     </div>
   );
 }

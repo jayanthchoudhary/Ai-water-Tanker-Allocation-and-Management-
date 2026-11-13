@@ -1,6 +1,10 @@
 import apiClient from './apiClient';
 
 const driverApi = {
+  getMe: async () => {
+    return apiClient.get('/drivers/me');
+  },
+
   getAll: async (params = {}) => {
     return apiClient.get('/drivers', { params });
   },
@@ -15,6 +19,10 @@ const driverApi = {
 
   updateStatus: async (id, status) => {
     return apiClient.patch(`/drivers/${id}/status`, { status });
+  },
+
+  updateZone: async (zone) => {
+    return apiClient.put('/drivers/me/zone', { zone });
   },
 };
 

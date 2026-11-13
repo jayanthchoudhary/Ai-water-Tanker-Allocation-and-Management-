@@ -5,6 +5,10 @@ const authApi = {
     return apiClient.post('/auth/login', credentials);
   },
 
+  register: async (payload) => {
+    return apiClient.post('/auth/register', payload);
+  },
+
   logout: async () => {
     return apiClient.post('/auth/logout');
   },

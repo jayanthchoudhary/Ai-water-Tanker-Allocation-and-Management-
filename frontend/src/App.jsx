@@ -33,6 +33,11 @@ import DriverRoute from './pages/driver/DriverRoute';
 import DriverUpdateStatus from './pages/driver/DriverUpdateStatus';
 import DriverHistory from './pages/driver/DriverHistory';
 
+// Operator Pages
+import OperatorDashboard from './pages/operator/OperatorDashboard';
+import OperatorOrders from './pages/operator/OperatorOrders';
+import OperatorFleet from './pages/operator/OperatorFleet';
+
 // Shared Pages
 import ProfilePage from './pages/shared/ProfilePage';
 
@@ -75,6 +80,14 @@ function App() {
           <Route path="route" element={<DriverRoute />} />
           <Route path="update-status" element={<DriverUpdateStatus />} />
           <Route path="history" element={<DriverHistory />} />
+          <Route path="profile" element={<ProfilePage />} />
+        </Route>
+
+        {/* Operator Routes */}
+        <Route path="/operator" element={<AppLayout allowedRole="operator" />}>
+          <Route index element={<OperatorDashboard />} />
+          <Route path="orders" element={<OperatorOrders />} />
+          <Route path="fleet" element={<OperatorFleet />} />
           <Route path="profile" element={<ProfilePage />} />
         </Route>
 

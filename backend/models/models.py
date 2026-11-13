@@ -33,6 +33,26 @@ class Customer(Base):
     orders   = relationship("Order", back_populates="customer")
 
 
+class Operator(Base):
+    __tablename__ = "operators"
+    id                  = Column(Integer, primary_key=True, autoincrement=True)
+    user_id             = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    zone                = Column(String(100), nullable=False)  # e.g. "Electronic City", "Chandapura", "Whitefield"
+    city                = Column(String(100), default="Bangalore")
+    coverage_areas      = Column(String(255), nullable=True)
+    operating_radius_km = Column(DECIMAL(5, 2), default=15.00)
+    contact_phone       = Column(String(20), nullable=True)
+    hub_address         = Column(String(255), nullable=True)
+    status              = Column(String(30), default="active")
+    created_at          = Column(DateTime, default=datetime.utcnow)
+    updated_at          = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user    = relationship("User", back_populates="operator")
+    drivers = relationship("Driver", back_populates="operator", foreign_keys="Driver.assigned_operator_id")
+    tankers = relationship("Tanker", back_populates="operator", foreign_keys="Tanker.assigned_operator_id")
+    orders  = relationship("Order", back_populates="operator", foreign_keys="Order.assigned_operator_id")
+
+
 class Driver(Base):
     __tablename__ = "drivers"
     id                  = Column(Integer, primary_key=True, autoincrement=True)
@@ -41,6 +61,8 @@ class Driver(Base):
     license_expiry      = Column(Date, nullable=False)
     experience_years    = Column(SmallInteger, nullable=False, default=0)
     availability_status = Column(Enum("available", "on_duty", "off_duty", "on_leave"), default="available")
+    assigned_operator_id = Column(Integer, ForeignKey("operators.id", ondelete="SET NULL"), nullable=True)
+    zone                = Column(String(100), nullable=True)
     current_location_id = Column(Integer, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
     current_latitude    = Column(DECIMAL(10, 8), nullable=True)
     current_longitude   = Column(DECIMAL(11, 8), nullable=True)
@@ -49,7 +71,8 @@ class Driver(Base):
     created_at          = Column(DateTime, default=datetime.utcnow)
     updated_at          = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    user = relationship("User", back_populates="driver")
+    user     = relationship("User", back_populates="driver")
+    operator = relationship("Operator", back_populates="drivers", foreign_keys=[assigned_operator_id])
 
 
 class Tanker(Base):
@@ -57,6 +80,8 @@ class Tanker(Base):
     id                  = Column(Integer, primary_key=True, autoincrement=True)
     vehicle_number      = Column(String(20), unique=True, nullable=False)
     capacity_litres     = Column(Integer, nullable=False)
+    assigned_operator_id = Column(Integer, ForeignKey("operators.id", ondelete="SET NULL"), nullable=True)
+    zone                = Column(String(100), nullable=True)
     current_location_id = Column(Integer, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
     current_latitude    = Column(DECIMAL(10, 8), nullable=True)
     current_longitude   = Column(DECIMAL(11, 8), nullable=True)
@@ -71,6 +96,7 @@ class Tanker(Base):
     updated_at          = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     assigned_driver = relationship("Driver", foreign_keys=[assigned_driver_id])
+    operator        = relationship("Operator", back_populates="tankers", foreign_keys=[assigned_operator_id])
 
 
 class Order(Base):
@@ -78,8 +104,10 @@ class Order(Base):
     id                   = Column(Integer, primary_key=True, autoincrement=True)
     customer_id          = Column(Integer, ForeignKey("customers.id"), nullable=False)
     delivery_location_id = Column(Integer, ForeignKey("locations.id"), nullable=False)
+    assigned_operator_id = Column(Integer, ForeignKey("operators.id", ondelete="SET NULL"), nullable=True)
+    zone                 = Column(String(100), nullable=True)
     quantity_litres      = Column(Integer, nullable=False)
-    purpose              = Column(Enum("residential", "commercial", "agricultural", "industrial", "emergency"), default="residential")
+    purpose              = Column(String(60), default="residential")
     priority             = Column(Enum("low", "normal", "high", "critical"), default="normal")
     is_emergency         = Column(Boolean, default=False)
     requested_datetime   = Column(DateTime, nullable=False)
@@ -94,6 +122,7 @@ class Order(Base):
     delivery_location = relationship("Location", foreign_keys=[delivery_location_id])
     allocation        = relationship("Allocation", back_populates="order", uselist=False)
     status_history    = relationship("OrderStatusHistory", back_populates="order")
+    operator          = relationship("Operator", back_populates="orders", foreign_keys=[assigned_operator_id])
 
 
 class Allocation(Base):
@@ -141,6 +170,11 @@ class Delivery(Base):
     updated_at               = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     allocation = relationship("Allocation", back_populates="delivery")
+    order = relationship("Order")
+    tanker = relationship("Tanker")
+    driver = relationship("Driver")
+    destination_location = relationship("Location", foreign_keys=[destination_location_id])
+    pickup_location = relationship("Location", foreign_keys=[pickup_location_id])
 
 
 class DemandPrediction(Base):

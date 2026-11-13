@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import {
   LayoutDashboard, ClipboardList, Truck, Users, Zap, MapPin,
   Brain, Package, BarChart3, Settings, UserCircle, Plus,
-  History, Navigation, CheckSquare, LogOut, Droplets, X
+  History, Navigation, CheckSquare, LogOut, Droplets, X, Compass
 } from 'lucide-react';
 
 const adminNav = [
@@ -18,6 +18,13 @@ const adminNav = [
   { label: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
   { label: 'Users', path: '/admin/users', icon: UserCircle },
   { label: 'Settings', path: '/admin/settings', icon: Settings },
+];
+
+const operatorNav = [
+  { label: 'Regional Hub', path: '/operator', icon: Compass },
+  { label: 'Zone Orders', path: '/operator/orders', icon: ClipboardList },
+  { label: 'Zone Fleet', path: '/operator/fleet', icon: Truck },
+  { label: 'Profile', path: '/operator/profile', icon: UserCircle },
 ];
 
 const customerNav = [
@@ -38,7 +45,7 @@ const driverNav = [
   { label: 'Profile', path: '/driver/profile', icon: UserCircle },
 ];
 
-const navByRole = { admin: adminNav, customer: customerNav, driver: driverNav };
+const navByRole = { admin: adminNav, operator: operatorNav, customer: customerNav, driver: driverNav };
 
 export default function Sidebar({ isOpen, onClose }) {
   const { user, logout } = useAuth();
@@ -79,7 +86,7 @@ export default function Sidebar({ isOpen, onClose }) {
               <NavLink
                 key={item.path}
                 to={item.path}
-                end={item.path === '/admin' || item.path === '/customer' || item.path === '/driver'}
+                end={item.path === '/admin' || item.path === '/operator' || item.path === '/customer' || item.path === '/driver'}
                 onClick={onClose}
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 ${
@@ -104,7 +111,9 @@ export default function Sidebar({ isOpen, onClose }) {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-white truncate">{user?.name}</p>
-              <p className="text-[10px] text-sidebar-text capitalize">{user?.role}</p>
+              <p className="text-[10px] text-sidebar-text capitalize">
+                {user?.role} {user?.zone ? `• ${user.zone}` : ''}
+              </p>
             </div>
           </div>
           <button

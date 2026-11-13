@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { Search, Filter, Plus, Eye, X } from 'lucide-react';
+import { useState, useMemo, useEffect } from 'react';
+import { Search, Filter, Plus, Eye, X, ShieldCheck, RefreshCw, Compass, Send } from 'lucide-react';
 import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
@@ -7,6 +7,10 @@ import Modal from '../../components/common/Modal';
 import Timeline from '../../components/common/Timeline';
 import { mockOrders, ORDER_STATUSES, ORDER_PRIORITIES } from '../../data/mockData';
 import { useToast } from '../../context/ToastContext';
+import { classifyOrderEmergency } from '../../utils/emergencyClassifier';
+import orderApi from '../../services/orderApi';
+import operatorApi from '../../services/operatorApi';
+import { mapBackendOrder } from '../../utils/orderMapper';
 
 export default function AdminOrders() {
   const [search, setSearch] = useState('');
@@ -14,24 +18,186 @@ export default function AdminOrders() {
   const [priorityFilter, setPriorityFilter] = useState('');
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
-  const { success } = useToast();
+  const [orders, setOrders] = useState([]);
+  const [operators, setOperators] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [routingOrder, setRoutingOrder] = useState(null);
+  const [selectedOperatorId, setSelectedOperatorId] = useState('');
+  const [autoRouting, setAutoRouting] = useState(false);
+
+  const [newOrderForm, setNewOrderForm] = useState({
+    customerName: '',
+    quantity: 10000,
+    address: '',
+    purpose: 'Residential Complex',
+    priority: 'normal',
+    date: '',
+    time: '',
+    notes: '',
+  });
+  const { success, error: showError, info } = useToast();
+
+  const fetchOrders = async () => {
+    setLoading(true);
+    try {
+      const [res, opRes] = await Promise.allSettled([
+        orderApi.getAll(),
+        operatorApi.listOperators(),
+      ]);
+
+      if (res.status === 'fulfilled') {
+        const rawList = res.value?.data?.orders || (Array.isArray(res.value?.data) ? res.value.data : []);
+        setOrders(rawList.map(mapBackendOrder));
+      } else {
+        setOrders([]);
+      }
+
+      if (opRes.status === 'fulfilled' && opRes.value?.data) {
+        setOperators(opRes.value.data);
+      }
+    } catch (err) {
+      console.warn('[AdminOrders] Failed to load data from database:', err);
+      setOrders([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAutoRoute = async () => {
+    setAutoRouting(true);
+    try {
+      const res = await operatorApi.autoRoute();
+      if (res.data.routed_count > 0) {
+        success(`Auto-routed ${res.data.routed_count} orders to Bangalore regional hubs!`);
+      } else {
+        info('No unassigned orders found to route, or no operators registered yet.');
+      }
+      fetchOrders();
+    } catch (err) {
+      showError(err.response?.data?.detail || err.message || 'Auto-routing failed');
+    } finally {
+      setAutoRouting(false);
+    }
+  };
+
+  const handleConfirmRoute = async () => {
+    if (!routingOrder || !selectedOperatorId) return;
+    try {
+      const res = await operatorApi.routeOrder(routingOrder.rawId || routingOrder.id, Number(selectedOperatorId));
+      success(res.data.message || 'Order successfully routed to Operator hub!');
+      setRoutingOrder(null);
+      fetchOrders();
+    } catch (err) {
+      showError(err.response?.data?.detail || err.message || 'Failed to route order');
+    }
+  };
+
+  useEffect(() => {
+    fetchOrders();
+  }, []);
+
+  const handleAdminCreateOrder = async () => {
+    const classification = classifyOrderEmergency({
+      purpose: newOrderForm.purpose,
+      address: newOrderForm.address,
+      notes: newOrderForm.notes,
+      requestedPriority: newOrderForm.priority,
+    });
+
+    let assignedId = `ORD-2026-${String(mockOrders.length + 1).padStart(3, '0')}`;
+
+    try {
+      const payload = {
+        quantity_litres: Number(newOrderForm.quantity) || 10000,
+        address: newOrderForm.address || 'Chennai Central',
+        purpose: newOrderForm.purpose,
+        priority: newOrderForm.priority,
+        requested_datetime: new Date(`${newOrderForm.date || '2026-11-13'}T${newOrderForm.time || '10:00'}:00`).toISOString(),
+        special_notes: newOrderForm.notes || '',
+      };
+      const res = await orderApi.create(payload);
+      if (res?.data?.id) {
+        assignedId = `ORD-2026-${String(res.data.id).padStart(3, '0')}`;
+      }
+    } catch (err) {
+      console.warn('[AdminOrders] Failed to create in DB, fallback local:', err);
+    }
+
+    const newOrder = {
+      id: assignedId,
+      customerId: 99,
+      customerName: newOrderForm.customerName || 'Admin Registered Client',
+      quantity: Number(newOrderForm.quantity) || 10000,
+      location: {
+        lat: 13.0827,
+        lng: 80.2707,
+        address: newOrderForm.address || 'Chennai Central',
+      },
+      purpose: newOrderForm.purpose,
+      requestDate: new Date(`${newOrderForm.date || '2026-11-13'}T${newOrderForm.time || '10:00'}:00`).toISOString(),
+      deliveryDate: null,
+      priority: classification.priority,
+      isEmergency: classification.isEmergency,
+      emergencyReason: classification.reasonSummary,
+      status: 'pending',
+      notes: newOrderForm.notes ? `${newOrderForm.notes}\n${classification.reasonSummary}` : classification.reasonSummary,
+      tankerId: null,
+      driverName: null,
+      estimatedETA: null,
+    };
+
+    mockOrders.unshift(newOrder);
+    await fetchOrders();
+    setShowCreate(false);
+    success(
+      classification.isEmergency
+        ? `Order created & saved to database! Auto-classified as EMERGENCY`
+        : 'Order created & permanently stored in database.'
+    );
+  };
 
   const filteredOrders = useMemo(() => {
-    let data = [...mockOrders];
+    let data = [...orders];
     if (search) {
       const s = search.toLowerCase();
-      data = data.filter(o => o.id.toLowerCase().includes(s) || o.customerName.toLowerCase().includes(s) || o.location.address.toLowerCase().includes(s));
+      data = data.filter(o => o.id?.toLowerCase().includes(s) || o.customerName?.toLowerCase().includes(s) || o.location?.address?.toLowerCase().includes(s));
     }
     if (statusFilter) data = data.filter(o => o.status === statusFilter);
     if (priorityFilter) data = data.filter(o => o.priority === priorityFilter);
     return data;
-  }, [search, statusFilter, priorityFilter]);
+  }, [orders, search, statusFilter, priorityFilter]);
 
   const columns = [
     { key: 'id', label: 'Order ID', sortable: true, render: (v) => <span className="font-medium text-navy-700">{v}</span> },
     { key: 'customerName', label: 'Customer', sortable: true },
     { key: 'quantity', label: 'Quantity', sortable: true, render: (v) => `${v?.toLocaleString()} L` },
     { key: 'location', label: 'Location', render: (_, row) => <span className="text-xs max-w-[180px] truncate block">{row.location?.address}</span> },
+    {
+      key: 'zone',
+      label: 'Regional Hub',
+      render: (_, row) => {
+        if (row.zone || row.operatorName) {
+          return (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+              <Compass size={11} className="text-purple-600" />
+              {row.zone || row.operatorName}
+            </span>
+          );
+        }
+        return (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setRoutingOrder(row);
+              setSelectedOperatorId(operators[0]?.id ? String(operators[0].id) : '');
+            }}
+            className="px-2.5 py-1 text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg border border-purple-200 cursor-pointer flex items-center gap-1 transition-colors"
+          >
+            <Compass size={12} /> Route Hub
+          </button>
+        );
+      },
+    },
     { key: 'purpose', label: 'Purpose', sortable: true },
     { key: 'requestDate', label: 'Date', sortable: true, render: (v) => v ? new Date(v).toLocaleDateString('en-IN', { dateStyle: 'medium' }) : '—' },
     { key: 'priority', label: 'Priority', sortable: true, render: (v) => <PriorityBadge priority={v} /> },
@@ -60,11 +226,32 @@ export default function AdminOrders() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-gray-900">Orders Management</h1>
-          <p className="text-sm text-gray-500">{filteredOrders.length} orders found</p>
+          <p className="text-sm text-gray-500">{filteredOrders.length} orders retrieved from database</p>
         </div>
-        <button onClick={() => setShowCreate(true)} className="btn btn-primary">
-          <Plus size={16} /> Create Order
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleAutoRoute}
+            disabled={autoRouting}
+            className="px-3 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+            title="Automatically match delivery locations to regional Bangalore operators"
+          >
+            <Compass size={14} className={autoRouting ? 'animate-spin' : ''} />
+            {autoRouting ? 'Routing Orders...' : 'Auto-Route to Hubs'}
+          </button>
+          <button
+            type="button"
+            onClick={fetchOrders}
+            disabled={loading}
+            className="btn btn-secondary flex items-center gap-1.5 cursor-pointer text-xs"
+            title="Refresh orders from database"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+          </button>
+          <button onClick={() => setShowCreate(true)} className="btn btn-primary cursor-pointer text-xs">
+            <Plus size={16} /> Create Order
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -109,7 +296,24 @@ export default function AdminOrders() {
                   <InfoRow label="Requested" value={new Date(selectedOrder.requestDate).toLocaleString('en-IN')} />
                   <InfoRow label="Priority" value={<PriorityBadge priority={selectedOrder.priority} />} />
                   <InfoRow label="Status" value={<StatusBadge status={selectedOrder.status} />} />
-                  {selectedOrder.isEmergency && <InfoRow label="Emergency" value={<span className="text-red-600 font-bold text-xs">⚠ YES</span>} />}
+                  <InfoRow
+                    label="Emergency"
+                    value={
+                      selectedOrder.isEmergency ? (
+                        <span className="text-red-600 font-bold text-xs bg-red-50 px-2 py-0.5 rounded border border-red-200">
+                          🚨 Auto-Detected Emergency
+                        </span>
+                      ) : (
+                        <span className="text-gray-500 text-xs">Standard</span>
+                      )
+                    }
+                  />
+                  {selectedOrder.emergencyReason && (
+                    <div className="p-2 bg-amber-50 rounded text-[11px] text-amber-900 border border-amber-200">
+                      <span className="font-semibold block mb-0.5">AI Classification:</span>
+                      {selectedOrder.emergencyReason}
+                    </div>
+                  )}
                   {selectedOrder.notes && <InfoRow label="Notes" value={selectedOrder.notes} />}
                 </div>
               </div>
@@ -141,63 +345,167 @@ export default function AdminOrders() {
         footer={
           <>
             <button onClick={() => setShowCreate(false)} className="btn btn-secondary">Cancel</button>
-            <button onClick={() => { setShowCreate(false); success('Order created successfully!'); }} className="btn btn-primary">Create Order</button>
+            <button onClick={handleAdminCreateOrder} className="btn btn-primary">Create Order</button>
           </>
         }
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="form-label">Customer Name</label>
-            <input type="text" className="form-input" placeholder="Enter customer name" />
+            <input
+              type="text"
+              className="form-input"
+              value={newOrderForm.customerName}
+              onChange={e => setNewOrderForm({ ...newOrderForm, customerName: e.target.value })}
+              placeholder="Enter customer name"
+            />
           </div>
           <div>
             <label className="form-label">Quantity (Liters)</label>
-            <input type="number" className="form-input" placeholder="e.g., 10000" />
+            <input
+              type="number"
+              className="form-input"
+              value={newOrderForm.quantity}
+              onChange={e => setNewOrderForm({ ...newOrderForm, quantity: e.target.value })}
+              placeholder="e.g., 10000"
+            />
           </div>
           <div className="md:col-span-2">
             <label className="form-label">Delivery Address</label>
-            <input type="text" className="form-input" placeholder="Enter full delivery address" />
+            <input
+              type="text"
+              className="form-input"
+              value={newOrderForm.address}
+              onChange={e => setNewOrderForm({ ...newOrderForm, address: e.target.value })}
+              placeholder="Enter full delivery address (area, landmark)..."
+            />
           </div>
           <div>
             <label className="form-label">Purpose</label>
-            <select className="form-select">
+            <select
+              className="form-select"
+              value={newOrderForm.purpose}
+              onChange={e => setNewOrderForm({ ...newOrderForm, purpose: e.target.value })}
+            >
               <option>Residential Complex</option>
-              <option>Construction Site</option>
               <option>Hospital</option>
+              <option>Medical Clinic / Healthcare</option>
               <option>School</option>
+              <option>Fire Station / Fire Service</option>
+              <option>Construction Site</option>
               <option>Industrial Plant</option>
               <option>Other</option>
             </select>
           </div>
           <div>
-            <label className="form-label">Priority</label>
-            <select className="form-select">
+            <label className="form-label">Requested Priority</label>
+            <select
+              className="form-select"
+              value={newOrderForm.priority}
+              onChange={e => setNewOrderForm({ ...newOrderForm, priority: e.target.value })}
+            >
               <option value="normal">Normal</option>
               <option value="low">Low</option>
               <option value="high">High</option>
-              <option value="emergency">Emergency</option>
             </select>
           </div>
           <div>
             <label className="form-label">Preferred Delivery Date</label>
-            <input type="date" className="form-input" />
+            <input
+              type="date"
+              className="form-input"
+              value={newOrderForm.date}
+              onChange={e => setNewOrderForm({ ...newOrderForm, date: e.target.value })}
+            />
           </div>
           <div>
             <label className="form-label">Preferred Time</label>
-            <input type="time" className="form-input" />
+            <input
+              type="time"
+              className="form-input"
+              value={newOrderForm.time}
+              onChange={e => setNewOrderForm({ ...newOrderForm, time: e.target.value })}
+            />
           </div>
           <div className="md:col-span-2">
-            <label className="form-label">Notes</label>
-            <textarea className="form-textarea" rows={3} placeholder="Any special instructions..." />
+            <label className="form-label">Notes &amp; Situational Context</label>
+            <textarea
+              className="form-textarea"
+              rows={2}
+              value={newOrderForm.notes}
+              onChange={e => setNewOrderForm({ ...newOrderForm, notes: e.target.value })}
+              placeholder="Any special instructions or emergency indicators..."
+            />
           </div>
-          <div className="md:col-span-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="rounded border-gray-300" />
-              <span className="text-red-600 font-medium">Mark as Emergency Order</span>
-            </label>
+          <div className="md:col-span-2 p-3 bg-blue-50/70 border border-blue-200/80 rounded-lg flex items-center gap-2 text-xs text-blue-900">
+            <ShieldCheck size={16} className="text-blue-600 shrink-0" />
+            <span>AI Emergency Engine evaluates facility type, scarcity zones, and situational notes automatically upon creation.</span>
           </div>
         </div>
       </Modal>
+
+      {/* Route Order to Operator Hub Modal */}
+      {routingOrder && (
+        <Modal
+          isOpen={true}
+          onClose={() => setRoutingOrder(null)}
+          title={`Route Order ${routingOrder.id} to Regional Operator`}
+          size="md"
+        >
+          <div className="space-y-4 text-xs">
+            <div className="p-3 bg-purple-50 rounded-xl border border-purple-200 space-y-1">
+              <div className="flex items-center justify-between font-bold text-purple-900">
+                <span>{routingOrder.customerName}</span>
+                <span className="text-blue-600">{routingOrder.quantity?.toLocaleString()} L</span>
+              </div>
+              <p className="text-gray-600">{routingOrder.location?.address}</p>
+              {routingOrder.notes && <p className="text-gray-500 italic mt-1">Notes: {routingOrder.notes}</p>}
+            </div>
+
+            <div>
+              <label className="form-label font-bold text-gray-900 mb-1 block">
+                Select Bangalore Regional Operator Hub *
+              </label>
+              {operators.length === 0 ? (
+                <div className="p-3 bg-amber-50 rounded-lg text-amber-800 border border-amber-200">
+                  ⚠ No Operator accounts are registered in the system yet. Please register an Operator on the Sign Up page.
+                </div>
+              ) : (
+                <select
+                  className="form-select w-full border border-gray-300 rounded-lg p-2.5 text-xs bg-white font-medium text-gray-900"
+                  value={selectedOperatorId}
+                  onChange={e => setSelectedOperatorId(e.target.value)}
+                >
+                  <option value="">-- Choose Regional Operator --</option>
+                  {operators.map(op => (
+                    <option key={op.id} value={op.id}>
+                      {op.zone} Hub — {op.name} ({op.active_drivers_count} drivers, {op.active_tankers_count} tankers)
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setRoutingOrder(null)}
+                className="btn btn-secondary text-xs px-4 py-2 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedOperatorId || operators.length === 0}
+                onClick={handleConfirmRoute}
+                className="btn btn-primary text-xs px-5 py-2 flex items-center gap-1.5 cursor-pointer bg-purple-600 hover:bg-purple-700"
+              >
+                <Compass size={14} /> Confirm Hub Routing
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

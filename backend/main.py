@@ -1,14 +1,19 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from core.config import settings
-from core.database import check_db_connection
-from api import auth, orders, drivers, tankers, allocations, deliveries, analytics, predictions
+from core.database import check_db_connection, DB_TYPE
+from core.init_db import init_db
+from api import auth, orders, drivers, tankers, allocations, deliveries, analytics, predictions, operators
 
 app = FastAPI(
     title="AI Water Tanker Allocation API",
     version="1.0.0",
     description="Production REST API for AI-driven tanker allocation and water delivery management",
 )
+
+@app.on_event("startup")
+def on_startup():
+    init_db()
 
 # CORS — allow React/Vite frontend
 # CORS — allow React/Vite frontend
@@ -33,6 +38,7 @@ app.include_router(allocations.router, prefix="/api/allocations", tags=["Allocat
 app.include_router(deliveries.router,  prefix="/api/deliveries",  tags=["Deliveries"])
 app.include_router(analytics.router,   prefix="/api/analytics",   tags=["Analytics"])
 app.include_router(predictions.router, prefix="/api/predictions", tags=["Predictions"])
+app.include_router(operators.router,   prefix="/api/operators",   tags=["Operators"])
 
 
 # ── Health ──────────────────────────────────────────────────────────────────
@@ -41,7 +47,8 @@ def health():
     db_ok = check_db_connection()
     return {
         "status": "healthy" if db_ok else "degraded",
-        "database": "connected" if db_ok else "unreachable",
+        "database": f"connected ({DB_TYPE})" if db_ok else "unreachable",
+        "engine": DB_TYPE,
         "version": "1.0.0",
     }
 
