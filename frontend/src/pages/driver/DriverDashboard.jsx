@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Package, Navigation, CheckSquare, Clock, Truck, MapPin, AlertCircle, RefreshCw } from 'lucide-react';
+import { Package, Navigation, CheckSquare, Truck, MapPin, RefreshCw } from 'lucide-react';
 import KpiCard from '../../components/common/KpiCard';
 import StatusBadge from '../../components/common/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
@@ -49,27 +49,30 @@ export default function DriverDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900 flex items-center gap-2 flex-wrap">
-            Welcome, {driverName.split(' ')[0]}
-            {(driverData?.zone || user?.zone) && (
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                📍 {driverData?.zone || user?.zone} Hub
-              </span>
-            )}
-          </h1>
-          <p className="text-sm text-gray-500">
-            Commercial Driver Portal · Operating in {driverData?.zone || user?.zone || 'Bangalore'} Zone
-          </p>
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0B1120] via-[#131C31] to-[#1E293B] p-6 text-white shadow-lg shadow-slate-900/10 border border-slate-800/80">
+        <div className="pointer-events-none absolute -right-10 -top-10 w-44 h-44 rounded-full bg-blue-500/15 blur-3xl" />
+        <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-2xl font-extrabold text-white">Welcome, {driverName.split(' ')[0]}</h1>
+              {(driverData?.zone || user?.zone) && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/[0.1] text-blue-200 border border-white/[0.15]">
+                  {driverData?.zone || user?.zone} Hub
+                </span>
+              )}
+            </div>
+            <p className="text-xs sm:text-sm text-slate-300 mt-1">
+              Commercial Driver Portal · Operating in {driverData?.zone || user?.zone || 'Bangalore'} Zone
+            </p>
+          </div>
+          <button
+            onClick={fetchDriverDashboard}
+            disabled={loading}
+            className="btn btn-sm bg-white/10 hover:bg-white/15 text-white border border-white/15 self-start sm:self-auto cursor-pointer"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+          </button>
         </div>
-        <button
-          onClick={fetchDriverDashboard}
-          disabled={loading}
-          className="btn btn-secondary btn-sm self-start sm:self-auto flex items-center gap-1.5 cursor-pointer"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
       </div>
 
       {/* KPI Cards */}

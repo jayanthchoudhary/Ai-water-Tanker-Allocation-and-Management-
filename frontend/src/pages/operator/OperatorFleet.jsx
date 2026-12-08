@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   Truck, Users, RefreshCw, Award, CheckCircle, Clock,
-  MapPin, Fuel, ShieldAlert, Phone
+  MapPin, Fuel, ShieldAlert, Phone, Radio
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -106,13 +106,25 @@ export default function OperatorFleet() {
                       <p className="text-[11px] font-mono text-gray-500">{d.license_number}</p>
                     </div>
                   </div>
-                  <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full capitalize ${
-                    d.availability_status === 'available'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}>
-                    {d.availability_status.replace('_', ' ')}
-                  </span>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full capitalize ${
+                      d.availability_status === 'available'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}>
+                      {d.availability_status.replace('_', ' ')}
+                    </span>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full ${
+                      d.has_live_gps
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-500 border border-slate-200'
+                    }`}>
+                      <Radio size={10} className={d.has_live_gps ? 'animate-pulse' : ''} />
+                      {d.has_live_gps
+                        ? `Live GPS${d.last_gps_update ? ` · ${new Date(d.last_gps_update).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`
+                        : 'GPS Off'}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-gray-100 grid grid-cols-2 gap-2 text-xs">

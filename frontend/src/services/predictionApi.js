@@ -1,21 +1,39 @@
 import apiClient from './apiClient';
 
 const predictionApi = {
-  getDailyPredictions: async () => {
-    return apiClient.get('/predictions/daily');
+  getOverview: async (params = {}) => {
+    return apiClient.get('/predictions/overview', { params });
   },
 
-  getWeeklyPredictions: async () => {
-    // Not yet implemented server-side; return daily grouped by week
-    return apiClient.get('/predictions/daily');
+  getDailyPredictions: async (params = {}) => {
+    return apiClient.get('/predictions/daily', { params });
   },
 
-  getAreaWisePredictions: async () => {
-    return apiClient.get('/predictions/area-wise');
+  getWeeklyPredictions: async (params = {}) => {
+    return apiClient.get('/predictions/weekly', { params });
+  },
+
+  getMonthlyPredictions: async (params = {}) => {
+    return apiClient.get('/predictions/monthly', { params });
+  },
+
+  getAreaWisePredictions: async (params = {}) => {
+    return apiClient.get('/predictions/area-wise', { params });
+  },
+
+  getStoredPredictions: async (params = {}) => {
+    return apiClient.get('/predictions/stored', { params });
   },
 
   generatePrediction: async (params = {}) => {
-    return apiClient.post('/predictions/generate', params);
+    return apiClient.post('/predictions/generate', params, { timeout: 60000 });
+  },
+
+  retrainModels: async (forceRefreshData = false) => {
+    return apiClient.post('/predictions/retrain', null, {
+      params: { force_refresh_data: forceRefreshData },
+      timeout: 120000,
+    });
   },
 };
 

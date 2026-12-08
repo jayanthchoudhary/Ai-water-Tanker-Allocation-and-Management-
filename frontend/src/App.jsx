@@ -37,6 +37,7 @@ import DriverHistory from './pages/driver/DriverHistory';
 import OperatorDashboard from './pages/operator/OperatorDashboard';
 import OperatorOrders from './pages/operator/OperatorOrders';
 import OperatorFleet from './pages/operator/OperatorFleet';
+import OperatorTracking from './pages/operator/OperatorTracking';
 
 // Shared Pages
 import ProfilePage from './pages/shared/ProfilePage';
@@ -88,6 +89,7 @@ function App() {
           <Route index element={<OperatorDashboard />} />
           <Route path="orders" element={<OperatorOrders />} />
           <Route path="fleet" element={<OperatorFleet />} />
+          <Route path="tracking" element={<OperatorTracking />} />
           <Route path="profile" element={<ProfilePage />} />
         </Route>
 

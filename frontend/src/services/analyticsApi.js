@@ -1,6 +1,10 @@
 import apiClient from './apiClient';
 
 const analyticsApi = {
+  getOverview: async (params = {}) => {
+    return apiClient.get('/analytics/overview', { params });
+  },
+
   getDashboardStats: async () => {
     return apiClient.get('/analytics/dashboard');
   },

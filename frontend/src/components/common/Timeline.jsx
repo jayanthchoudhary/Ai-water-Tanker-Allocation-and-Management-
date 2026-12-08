@@ -1,12 +1,20 @@
 import { CheckCircle, Circle, Clock } from 'lucide-react';
 
-export default function Timeline({ items }) {
-  if (!items?.length) return null;
+function formatTimelineTime(val) {
+  if (!val) return '';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return String(val);
+  return d.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export default function Timeline({ items, steps }) {
+  const list = items?.length ? items : steps;
+  if (!list?.length) return null;
 
   return (
     <div className="relative">
-      {items.map((item, idx) => {
-        const isLast = idx === items.length - 1;
+      {list.map((item, idx) => {
+        const isLast = idx === list.length - 1;
         const isCompleted = !isLast;
 
         return (
@@ -27,12 +35,12 @@ export default function Timeline({ items }) {
             </div>
             {/* Content */}
             <div className="flex-1 -mt-0.5">
-              <p className="text-sm font-medium text-gray-800 capitalize">{item.status?.replace(/_/g, ' ')}</p>
+              <p className="text-sm font-medium text-gray-800 capitalize">{(item.status || item.label)?.replace(/_/g, ' ')}</p>
               {item.note && <p className="text-xs text-gray-500 mt-0.5">{item.note}</p>}
               {item.time && (
                 <div className="flex items-center gap-1 mt-1 text-xs text-gray-400">
                   <Clock size={11} />
-                  {new Date(item.time).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                  {formatTimelineTime(item.time)}
                 </div>
               )}
             </div>

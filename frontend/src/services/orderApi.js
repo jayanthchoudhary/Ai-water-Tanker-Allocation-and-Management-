@@ -20,6 +20,14 @@ const orderApi = {
   cancel: async (id) => {
     return apiClient.patch(`/orders/${id}/cancel`);
   },
+
+  geocode: async (address) => {
+    return apiClient.post('/orders/geocode', { address });
+  },
+
+  suggestLocations: async (q, limit = 5) => {
+    return apiClient.get('/orders/geocode/suggest', { params: { q, limit } });
+  },
 };
 
 export default orderApi;

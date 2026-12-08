@@ -5,6 +5,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
 import Modal from '../../components/common/Modal';
 import Timeline from '../../components/common/Timeline';
+import MapContainer from '../../components/common/MapContainer';
 import { mockOrders, ORDER_STATUSES, ORDER_PRIORITIES } from '../../data/mockData';
 import { useToast } from '../../context/ToastContext';
 import { classifyOrderEmergency } from '../../utils/emergencyClassifier';
@@ -24,6 +25,9 @@ export default function AdminOrders() {
   const [routingOrder, setRoutingOrder] = useState(null);
   const [selectedOperatorId, setSelectedOperatorId] = useState('');
   const [autoRouting, setAutoRouting] = useState(false);
+  const [adminPinnedCoords, setAdminPinnedCoords] = useState(null);
+  const [adminResolvedPlace, setAdminResolvedPlace] = useState('');
+  const [adminGeocoding, setAdminGeocoding] = useState(false);
 
   const [newOrderForm, setNewOrderForm] = useState({
     customerName: '',
@@ -109,11 +113,12 @@ export default function AdminOrders() {
     try {
       const payload = {
         quantity_litres: Number(newOrderForm.quantity) || 10000,
-        address: newOrderForm.address || 'Chennai Central',
+        address: newOrderForm.address || 'Bangalore',
         purpose: newOrderForm.purpose,
         priority: newOrderForm.priority,
         requested_datetime: new Date(`${newOrderForm.date || '2026-11-13'}T${newOrderForm.time || '10:00'}:00`).toISOString(),
         special_notes: newOrderForm.notes || '',
+        ...(adminPinnedCoords ? { latitude: adminPinnedCoords.lat, longitude: adminPinnedCoords.lng } : {}),
       };
       const res = await orderApi.create(payload);
       if (res?.data?.id) {
@@ -129,9 +134,9 @@ export default function AdminOrders() {
       customerName: newOrderForm.customerName || 'Admin Registered Client',
       quantity: Number(newOrderForm.quantity) || 10000,
       location: {
-        lat: 13.0827,
-        lng: 80.2707,
-        address: newOrderForm.address || 'Chennai Central',
+        lat: adminPinnedCoords?.lat ?? 12.9716,
+        lng: adminPinnedCoords?.lng ?? 77.5946,
+        address: newOrderForm.address || 'Bangalore',
       },
       purpose: newOrderForm.purpose,
       requestDate: new Date(`${newOrderForm.date || '2026-11-13'}T${newOrderForm.time || '10:00'}:00`).toISOString(),
@@ -323,7 +328,16 @@ export default function AdminOrders() {
                   <div className="space-y-2">
                     <InfoRow label="Tanker" value={selectedOrder.tankerId} />
                     <InfoRow label="Driver" value={selectedOrder.driverName} />
-                    {selectedOrder.estimatedETA && <InfoRow label="ETA" value={new Date(selectedOrder.estimatedETA).toLocaleString('en-IN')} />}
+                    {selectedOrder.estimatedETA && (
+                      <InfoRow
+                        label="ETA"
+                        value={
+                          Number.isNaN(new Date(selectedOrder.estimatedETA).getTime())
+                            ? selectedOrder.estimatedETA
+                            : new Date(selectedOrder.estimatedETA).toLocaleString('en-IN')
+                        }
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -332,6 +346,30 @@ export default function AdminOrders() {
               <h4 className="text-xs font-semibold text-gray-500 uppercase mb-3">Delivery Timeline</h4>
               <Timeline items={deliveryTimeline} />
             </div>
+            {selectedOrder.location?.lat && selectedOrder.location?.lng && (
+              <div className="md:col-span-2 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-gray-500 uppercase">Pinned Delivery Location (OpenStreetMap)</h4>
+                  <span className="text-[11px] font-mono text-emerald-700 font-semibold">
+                    {Number(selectedOrder.location.lat).toFixed(5)}, {Number(selectedOrder.location.lng).toFixed(5)}
+                  </span>
+                </div>
+                <MapContainer
+                  height="210px"
+                  zoom={16}
+                  markers={[{
+                    id: `detail-${selectedOrder.id}`,
+                    type: selectedOrder.isEmergency ? 'emergency' : 'customer',
+                    lat: selectedOrder.location.lat,
+                    lng: selectedOrder.location.lng,
+                    label: selectedOrder.location.area || 'Delivery Pin',
+                    title: `${selectedOrder.id} · ${selectedOrder.customerName}`,
+                    subtitle: selectedOrder.location.address,
+                    openPopup: true,
+                  }]}
+                />
+              </div>
+            )}
           </div>
         )}
       </Modal>
@@ -370,14 +408,68 @@ export default function AdminOrders() {
               placeholder="e.g., 10000"
             />
           </div>
-          <div className="md:col-span-2">
-            <label className="form-label">Delivery Address</label>
+          <div className="md:col-span-2 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="form-label mb-0">Delivery Address &amp; Pin</label>
+              <button
+                type="button"
+                disabled={adminGeocoding}
+                onClick={async () => {
+                  if (!newOrderForm.address.trim()) {
+                    showError('Enter an address first');
+                    return;
+                  }
+                  setAdminGeocoding(true);
+                  try {
+                    const res = await orderApi.geocode(newOrderForm.address.trim());
+                    if (res?.data?.lat && res?.data?.lon) {
+                      setAdminPinnedCoords({ lat: res.data.lat, lng: res.data.lon });
+                      setAdminResolvedPlace(res.data.display_name || res.data.area);
+                    }
+                  } catch {
+                    showError('Could not locate address; click directly on the map below.');
+                  } finally {
+                    setAdminGeocoding(false);
+                  }
+                }}
+                className="text-[11px] font-semibold text-navy-700 hover:text-navy-900 underline cursor-pointer"
+              >
+                {adminGeocoding ? 'Locating...' : 'Pin Address on Map'}
+              </button>
+            </div>
             <input
               type="text"
               className="form-input"
               value={newOrderForm.address}
               onChange={e => setNewOrderForm({ ...newOrderForm, address: e.target.value })}
-              placeholder="Enter full delivery address (area, landmark)..."
+              placeholder="Enter full delivery address (e.g., VBHC Vaibhava, Chandapura, Bangalore)..."
+            />
+            {adminPinnedCoords && (
+              <p className="text-[11px] font-mono text-emerald-700">
+                {adminResolvedPlace ? `${adminResolvedPlace} · ` : ''}
+                {adminPinnedCoords.lat.toFixed(5)}, {adminPinnedCoords.lng.toFixed(5)}
+              </p>
+            )}
+            <MapContainer
+              height="185px"
+              center={[12.9716, 77.5946]}
+              zoom={adminPinnedCoords ? 16 : 11}
+              markers={adminPinnedCoords ? [{
+                lat: adminPinnedCoords.lat,
+                lng: adminPinnedCoords.lng,
+                type: 'customer',
+                label: adminResolvedPlace || 'Order Delivery Pin',
+                draggable: true,
+                openPopup: true,
+                onDragEnd: ({ lat, lng }) => {
+                  setAdminPinnedCoords({ lat, lng });
+                  setAdminResolvedPlace('Adjusted Map Pin');
+                },
+              }] : []}
+              onMapClick={({ lat, lng }) => {
+                setAdminPinnedCoords({ lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) });
+                setAdminResolvedPlace('Pinned Directly on Map');
+              }}
             />
           </div>
           <div>

@@ -24,6 +24,10 @@ const driverApi = {
   updateZone: async (zone) => {
     return apiClient.put('/drivers/me/zone', { zone });
   },
+
+  updateMyLocation: async (latitude, longitude) => {
+    return apiClient.patch('/drivers/me/location', { latitude, longitude });
+  },
 };
 
 export default driverApi;

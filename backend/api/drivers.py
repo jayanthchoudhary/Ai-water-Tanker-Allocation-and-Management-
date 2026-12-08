@@ -3,11 +3,14 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 from pydantic import BaseModel
 from typing import Optional
-from datetime import date
+from datetime import date, datetime
 from core.database import get_db
 from core.deps import get_current_user, require_admin
-from models.models import Driver, Location, Tanker, Delivery, Order, Operator
+from models.models import Allocation, Driver, Location, Tanker, Delivery, Order, Operator
 from models.user import User
+from services.geocoding_service import resolve_tanker_coordinates
+from services.osrm_service import get_route_geometry, haversine_km
+from services.route_optimizer import _resolve_order_coords
 
 router = APIRouter()
 
@@ -88,12 +91,13 @@ def get_driver_me(
     # 1. Assigned tanker check
     tanker = db.query(Tanker).filter(Tanker.assigned_driver_id == driver.id).first()
 
-    # 2. Check for active delivery assigned to this driver
+    # 2. Check for active deliveries assigned to this driver (ordered by route_sequence)
     active_statuses = ["scheduled", "en_route_pickup", "at_pickup", "en_route_delivery", "arrived"]
-    active_del = db.query(Delivery).filter(
+    active_dels = db.query(Delivery).filter(
         Delivery.driver_id == driver.id,
         Delivery.delivery_status.in_(active_statuses)
-    ).order_by(Delivery.created_at.desc()).first()
+    ).order_by(Delivery.route_sequence.asc(), Delivery.created_at.asc()).all()
+    active_del = active_dels[0] if active_dels else None
 
     # If tanker not permanently assigned, check if active delivery assigned a tanker
     if not tanker and active_del:
@@ -111,42 +115,65 @@ def get_driver_me(
         func.date(Delivery.completion_time) == date.today()
     ).count()
 
-    # 4. Serialize active delivery if present
-    active_dict = None
-    if active_del:
-        order = active_del.order
+    if driver.current_latitude is not None and driver.current_longitude is not None:
+        t_lat, t_lon = float(driver.current_latitude), float(driver.current_longitude)
+    elif tanker:
+        t_lat, t_lon = resolve_tanker_coordinates(tanker, db)
+    else:
+        t_lat, t_lon = 12.8452, 77.6602
+
+    # 4. Serialize active deliveries & route stops
+    def _serialize_driver_del(d_obj: Delivery, idx: int) -> dict:
+        order = d_obj.order
         cust_name = "Customer"
         if order and order.customer and order.customer.user:
             cust_name = order.customer.user.name
 
         dest_addr = "Customer Delivery Location"
-        if active_del.destination_location:
-            dest_addr = active_del.destination_location.address
+        if d_obj.destination_location:
+            dest_addr = d_obj.destination_location.address
         elif order and order.delivery_location:
             dest_addr = order.delivery_location.address
 
-        pickup_addr = "Water Board Depot, Anna Salai"
-        if active_del.pickup_location:
-            pickup_addr = active_del.pickup_location.address
+        dest_lat, dest_lon, dest_area = _resolve_order_coords(order) if order else (12.9716, 77.5946, "Service Area")
+        pickup_addr = d_obj.pickup_location.address if d_obj.pickup_location else "Regional Water Depot"
+        pickup_lat = float(d_obj.pickup_location.latitude) if (d_obj.pickup_location and d_obj.pickup_location.latitude) else t_lat
+        pickup_lon = float(d_obj.pickup_location.longitude) if (d_obj.pickup_location and d_obj.pickup_location.longitude) else t_lon
 
-        dist = float(active_del.allocation.estimated_distance_km) if (active_del.allocation and active_del.allocation.estimated_distance_km) else 10.0
+        dist = float(d_obj.allocation.estimated_distance_km) if (d_obj.allocation and d_obj.allocation.estimated_distance_km) else 10.0
+        travel_min = d_obj.estimated_travel_min or (d_obj.allocation.estimated_travel_min if d_obj.allocation else None) or max(10, int(dist / 32 * 60))
 
-        active_dict = {
-            "id": f"DEL-{active_del.id:03d}",
-            "raw_id": active_del.id,
-            "order_id": f"ORD-2026-{active_del.order_id:03d}",
-            "raw_order_id": active_del.order_id,
+        geom_coords = d_obj.route_geometry if isinstance(d_obj.route_geometry, list) and len(d_obj.route_geometry) >= 2 else None
+        route_src = "stored_osrm" if geom_coords else "osrm"
+        if not geom_coords:
+            geom = get_route_geometry([(t_lat, t_lon), (dest_lat, dest_lon)])
+            geom_coords = geom["coordinates"]
+            route_src = geom["source"]
+
+        return {
+            "id": f"DEL-{d_obj.id:03d}",
+            "raw_id": d_obj.id,
+            "order_id": f"ORD-2026-{d_obj.order_id:03d}",
+            "raw_order_id": d_obj.order_id,
             "customer_name": cust_name,
-            "quantity": active_del.actual_quantity_litres or (order.quantity_litres if order else 10000),
-            "tanker_id": f"TK-{active_del.tanker_id:03d}",
+            "quantity": d_obj.actual_quantity_litres or (order.quantity_litres if order else 10000),
+            "tanker_id": f"TK-{d_obj.tanker_id:03d}",
             "tanker_vehicle": tanker.vehicle_number if tanker else "Tanker",
+            "tanker_coords": {"lat": t_lat, "lon": t_lon},
             "distance": dist,
-            "status": active_del.delivery_status,
-            "destination": {"address": dest_addr},
-            "pickup": {"address": pickup_addr},
-            "start_time": active_del.start_time.isoformat() if active_del.start_time else None,
-            "driver_notes": active_del.driver_notes,
+            "estimated_travel_min": travel_min,
+            "route_sequence": d_obj.route_sequence or (d_obj.allocation.route_sequence if d_obj.allocation else idx),
+            "route_geometry": geom_coords,
+            "route_source": route_src,
+            "status": d_obj.delivery_status,
+            "destination": {"address": dest_addr, "area": dest_area, "lat": dest_lat, "lon": dest_lon},
+            "pickup": {"address": pickup_addr, "lat": pickup_lat, "lon": pickup_lon},
+            "start_time": d_obj.start_time.isoformat() if d_obj.start_time else None,
+            "driver_notes": d_obj.driver_notes,
         }
+
+    active_route_stops = [_serialize_driver_del(d_obj, idx) for idx, d_obj in enumerate(active_dels, start=1)]
+    active_dict = active_route_stops[0] if active_route_stops else None
 
     return {
         "id": driver.id,
@@ -157,6 +184,9 @@ def get_driver_me(
         "license_number": driver.license_number,
         "experience_years": driver.experience_years or 1,
         "availability_status": driver.availability_status,
+        "current_latitude": float(driver.current_latitude) if driver.current_latitude is not None else t_lat,
+        "current_longitude": float(driver.current_longitude) if driver.current_longitude is not None else t_lon,
+        "has_live_gps": driver.current_latitude is not None and driver.current_longitude is not None,
         "rating": float(driver.rating) if driver.rating else 5.0,
         "total_deliveries": total_deliveries,
         "today_deliveries": today_deliveries,
@@ -169,6 +199,117 @@ def get_driver_me(
         "assigned_operator_id": driver.assigned_operator_id,
         "operator_name": f"{driver.operator.user.name} ({driver.operator.zone})" if (driver.operator and driver.operator.user) else None,
         "active_delivery": active_dict,
+        "active_route_stops": active_route_stops,
+    }
+
+
+class DriverLocationUpdate(BaseModel):
+    latitude: float
+    longitude: float
+
+
+@router.patch("/me/location")
+def update_my_gps_location(
+    payload: DriverLocationUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Receive live browser/mobile GPS coordinates from driver and sync to active tanker."""
+    if current_user.role != "driver":
+        raise HTTPException(status_code=403, detail="Driver role required")
+    if not (-90.0 <= payload.latitude <= 90.0 and -180.0 <= payload.longitude <= 180.0):
+        raise HTTPException(status_code=400, detail="Invalid GPS coordinates")
+
+    driver = db.query(Driver).filter(Driver.user_id == current_user.id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver profile not found")
+
+    prev_lat = float(driver.current_latitude) if driver.current_latitude is not None else None
+    prev_lon = float(driver.current_longitude) if driver.current_longitude is not None else None
+    moved_km = (
+        haversine_km(prev_lat, prev_lon, payload.latitude, payload.longitude)
+        if (prev_lat is not None and prev_lon is not None)
+        else 999.0
+    )
+
+    now = datetime.utcnow()
+    driver.current_latitude = payload.latitude
+    driver.current_longitude = payload.longitude
+    driver.updated_at = now
+
+    active_statuses = ["scheduled", "en_route_pickup", "at_pickup", "en_route_delivery", "arrived"]
+    active_dels = (
+        db.query(Delivery)
+        .options(joinedload(Delivery.order).joinedload(Order.delivery_location), joinedload(Delivery.allocation))
+        .filter(
+            Delivery.driver_id == driver.id,
+            Delivery.delivery_status.in_(active_statuses),
+        )
+        .order_by(Delivery.route_sequence.asc(), Delivery.created_at.asc())
+        .all()
+    )
+
+    # Sync assigned tanker or active delivery/allocation tanker GPS
+    tanker = db.query(Tanker).filter(Tanker.assigned_driver_id == driver.id).first()
+    if not tanker and active_dels:
+        tanker = db.query(Tanker).filter(Tanker.id == active_dels[0].tanker_id).first()
+    if not tanker:
+        active_alloc = (
+            db.query(Allocation)
+            .filter(Allocation.driver_id == driver.id, Allocation.allocation_status == "active")
+            .first()
+        )
+        if active_alloc:
+            tanker = db.query(Tanker).filter(Tanker.id == active_alloc.tanker_id).first()
+
+    if tanker:
+        tanker.current_latitude = payload.latitude
+        tanker.current_longitude = payload.longitude
+        tanker.updated_at = now
+
+    live_distance_km = None
+    live_eta_min = None
+
+    # Dynamically update live road route & remaining ETA for active delivery (Zomato-style tracking)
+    if active_dels:
+        primary_del = active_dels[0]
+        if primary_del.order:
+            dest_lat, dest_lon, _ = _resolve_order_coords(primary_del.order)
+        elif primary_del.destination_location and primary_del.destination_location.latitude is not None:
+            dest_lat = float(primary_del.destination_location.latitude)
+            dest_lon = float(primary_del.destination_location.longitude)
+        else:
+            dest_lat, dest_lon = None, None
+
+        if dest_lat is not None and dest_lon is not None:
+            needs_recalc = moved_km >= 0.05 or not isinstance(primary_del.route_geometry, list) or len(primary_del.route_geometry) < 2
+            if needs_recalc:
+                geom = get_route_geometry([(payload.latitude, payload.longitude), (dest_lat, dest_lon)])
+                live_distance_km = round(float(geom.get("distance_km") or haversine_km(payload.latitude, payload.longitude, dest_lat, dest_lon)), 2)
+                live_eta_min = max(1, int(geom.get("duration_min") or max(2, live_distance_km / 30.0 * 60)))
+                coords = geom.get("coordinates")
+                if isinstance(coords, list) and len(coords) >= 2:
+                    primary_del.route_geometry = coords
+                    if primary_del.allocation:
+                        primary_del.allocation.route_geometry = coords
+                primary_del.estimated_travel_min = live_eta_min
+                if primary_del.allocation:
+                    primary_del.allocation.estimated_distance_km = live_distance_km
+                    primary_del.allocation.estimated_travel_min = live_eta_min
+            else:
+                live_distance_km = float(primary_del.allocation.estimated_distance_km) if (primary_del.allocation and primary_del.allocation.estimated_distance_km) else None
+                live_eta_min = primary_del.estimated_travel_min
+
+    db.commit()
+    return {
+        "success": True,
+        "driver_id": driver.id,
+        "tanker_id": tanker.id if tanker else None,
+        "latitude": payload.latitude,
+        "longitude": payload.longitude,
+        "live_distance_km": live_distance_km,
+        "live_eta_min": live_eta_min,
+        "updated_at": driver.updated_at.isoformat(),
     }
 
 

@@ -14,6 +14,14 @@ app = FastAPI(
 @app.on_event("startup")
 def on_startup():
     init_db()
+    try:
+        from ml.train_models import BEST_MODEL_PATH
+        if BEST_MODEL_PATH.exists():
+            from ml.predictor import ensure_model_ready, get_daily_and_weekly_series
+            ensure_model_ready(force_retrain=False)
+            get_daily_and_weekly_series(horizon_days=7)
+    except Exception as exc:
+        print(f"[Startup] ML warm-up skipped: {exc}")
 
 # CORS — allow React/Vite frontend
 # CORS — allow React/Vite frontend

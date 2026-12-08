@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     AI_MODEL_NAME: str = "gemini-1.5-flash"
     AI_DEMAND_PREDICTION_MODEL: str = "RandomForestRegressor"
 
+    # Free OpenStreetMap / OSRM Integration (no paid Google Maps keys)
+    OSRM_BASE_URL: str = "https://router.project-osrm.org"
+    NOMINATIM_BASE_URL: str = "https://nominatim.openstreetmap.org"
+
     @property
     def DATABASE_URL(self) -> str:
         return (

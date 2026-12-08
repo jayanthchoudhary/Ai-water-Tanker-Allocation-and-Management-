@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardList, Plus, Droplets, Clock, Truck } from 'lucide-react';
+import { ClipboardList, Plus, Droplets, Clock, Truck, MapPin } from 'lucide-react';
 import KpiCard from '../../components/common/KpiCard';
 import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
+import LoadingState from '../../components/common/LoadingState';
 import { useAuth } from '../../context/AuthContext';
 import orderApi from '../../services/orderApi';
 import { mapBackendOrder } from '../../utils/orderMapper';
@@ -35,14 +36,29 @@ export default function CustomerDashboard() {
   const activeDeliveries = orders.filter(o => ['allocated', 'confirmed', 'in_transit'].includes(o.status));
   const totalVolume = orders.reduce((sum, o) => sum + (o.quantity || 0), 0);
 
+  if (loading) return <LoadingState message="Loading your water orders..." fullPage />;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Welcome, {user?.name?.split(' ')[0] || 'Customer'}</h1>
-          <p className="text-sm text-gray-500">Your water supply dashboard</p>
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0B1120] via-[#131C31] to-[#1E293B] p-6 text-white shadow-lg shadow-slate-900/10 border border-slate-800/80">
+        <div className="pointer-events-none absolute -right-10 -top-10 w-44 h-44 rounded-full bg-blue-500/15 blur-3xl" />
+        <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-blue-300">Customer Portal</p>
+            <h1 className="text-2xl font-extrabold text-white mt-0.5">Welcome back, {user?.name?.split(' ')[0] || 'Customer'}</h1>
+            <p className="text-xs sm:text-sm text-slate-300 mt-1">
+              Request clean tanker water, drop your exact OpenStreetMap delivery pin, and monitor order progress.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link to="/customer/track" className="btn btn-sm bg-white/10 hover:bg-white/15 text-white border border-white/15">
+              <MapPin size={14} /> Track Pin
+            </Link>
+            <Link to="/customer/create-order" className="btn btn-sm btn-primary border-0 cursor-pointer">
+              <Plus size={15} /> New Water Order
+            </Link>
+          </div>
         </div>
-        <Link to="/customer/create-order" className="btn btn-primary cursor-pointer"><Plus size={16} /> New Order</Link>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

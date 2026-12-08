@@ -1,0 +1,295 @@
+{
+  "trained_at_utc": "2026-12-07T14:28:18.949431+00:00",
+  "model_version": "2026.12.07",
+  "selected_model": "Random Forest",
+  "selected_model_key": "random_forest",
+  "selection_criterion": "Lowest held-out chronological test RMSE",
+  "baseline_7d_rolling_mean": {
+    "mae": 12228.92,
+    "rmse": 20494.71,
+    "r2": 0.9962
+  },
+  "model_comparison": [
+    {
+      "model_name": "Random Forest",
+      "model_key": "random_forest",
+      "mae": 10600.62,
+      "rmse": 18405.86,
+      "r2": 0.9969,
+      "train_mae": 9509.57,
+      "train_rmse": 22049.13,
+      "train_r2": 0.9964,
+      "cv_mae_mean": 23663.72,
+      "cv_rmse_mean": 46994.72,
+      "selected": true
+    },
+    {
+      "model_name": "XGBoost",
+      "model_key": "xgboost",
+      "mae": 10975.95,
+      "rmse": 18813.66,
+      "r2": 0.9968,
+      "train_mae": 13843.67,
+      "train_rmse": 31290.08,
+      "train_r2": 0.9927,
+      "cv_mae_mean": 26636.37,
+      "cv_rmse_mean": 51485.11,
+      "selected": false
+    },
+    {
+      "model_name": "Linear Regression",
+      "model_key": "linear_regression",
+      "mae": 14465.52,
+      "rmse": 22035.6,
+      "r2": 0.9956,
+      "train_mae": 21323.76,
+      "train_rmse": 44054.31,
+      "train_r2": 0.9855,
+      "cv_mae_mean": 60086.07,
+      "cv_rmse_mean": 80415.71,
+      "selected": false
+    }
+  ],
+  "feature_importance": [
+    {
+      "feature": "lag_1",
+      "importance": 0.4075
+    },
+    {
+      "feature": "rolling_mean_14",
+      "importance": 0.2247
+    },
+    {
+      "feature": "rolling_mean_30",
+      "importance": 0.2017
+    },
+    {
+      "feature": "ewm_7",
+      "importance": 0.0439
+    },
+    {
+      "feature": "lag_2",
+      "importance": 0.0302
+    },
+    {
+      "feature": "same_dow_mean_4w",
+      "importance": 0.0218
+    },
+    {
+      "feature": "zone_Reservoir Zone 5",
+      "importance": 0.018
+    },
+    {
+      "feature": "rolling_mean_7",
+      "importance": 0.0156
+    },
+    {
+      "feature": "lag_3",
+      "importance": 0.0108
+    },
+    {
+      "feature": "lag_14",
+      "importance": 0.0087
+    },
+    {
+      "feature": "zone_Reservoir Zone 8",
+      "importance": 0.008
+    },
+    {
+      "feature": "lag_7",
+      "importance": 0.0055
+    }
+  ],
+  "zone_test_metrics": [
+    {
+      "zone": "Reservoir Zone 1",
+      "test_days": 71,
+      "mean_actual_L": 146264.89,
+      "mae": 5115.35,
+      "rmse": 6724.98,
+      "r2": -0.0196
+    },
+    {
+      "zone": "Reservoir Zone 10",
+      "test_days": 42,
+      "mean_actual_L": 287476.71,
+      "mae": 10114.85,
+      "rmse": 16088.66,
+      "r2": 0.3715
+    },
+    {
+      "zone": "Reservoir Zone 11",
+      "test_days": 43,
+      "mean_actual_L": 207745.5,
+      "mae": 8087.96,
+      "rmse": 9957.44,
+      "r2": 0.3281
+    },
+    {
+      "zone": "Reservoir Zone 2",
+      "test_days": 43,
+      "mean_actual_L": 185508.11,
+      "mae": 6150.01,
+      "rmse": 7752.04,
+      "r2": 0.3394
+    },
+    {
+      "zone": "Reservoir Zone 3",
+      "test_days": 43,
+      "mean_actual_L": 109276.41,
+      "mae": 12494.02,
+      "rmse": 15484.6,
+      "r2": 0.3157
+    },
+    {
+      "zone": "Reservoir Zone 4",
+      "test_days": 71,
+      "mean_actual_L": 111300.47,
+      "mae": 5243.73,
+      "rmse": 8508.62,
+      "r2": 0.0103
+    },
+    {
+      "zone": "Reservoir Zone 5",
+      "test_days": 42,
+      "mean_actual_L": 1324552.02,
+      "mae": 40861.36,
+      "rmse": 48785.44,
+      "r2": 0.034
+    },
+    {
+      "zone": "Reservoir Zone 6",
+      "test_days": 42,
+      "mean_actual_L": 454765.18,
+      "mae": 10669.42,
+      "rmse": 14891.67,
+      "r2": 0.3761
+    },
+    {
+      "zone": "Reservoir Zone 7",
+      "test_days": 43,
+      "mean_actual_L": 350634.5,
+      "mae": 19587.77,
+      "rmse": 26630.28,
+      "r2": 0.6789
+    },
+    {
+      "zone": "Reservoir Zone 8",
+      "test_days": 42,
+      "mean_actual_L": 10378.13,
+      "mae": 1560.78,
+      "rmse": 1892.42,
+      "r2": 0.1216
+    },
+    {
+      "zone": "Reservoir Zone 9",
+      "test_days": 43,
+      "mean_actual_L": 72808.37,
+      "mae": 4265.39,
+      "rmse": 6017.67,
+      "r2": -0.3189
+    }
+  ],
+  "split_date": "2025-11-19",
+  "data_source": {
+    "source_type": "external_soweki_zenodo",
+    "dataset_name": "SOWEKI Water Demand Dataset",
+    "provider": "DFKI / Federal Ministry of Research, Technology and Space (Germany)",
+    "license": "CC BY 4.0",
+    "doi": "10.5281/zenodo.19627517",
+    "api_url": "https://zenodo.org/api/records/19627517",
+    "downloaded_at_utc": "2026-12-07T14:27:22.458410+00:00",
+    "used_local_cache": true,
+    "lookback_days": 365,
+    "full_dataset_rows": 721395,
+    "last_year_rows": 353330,
+    "zones_count": 11,
+    "zones": [
+      "Reservoir Zone 1",
+      "Reservoir Zone 10",
+      "Reservoir Zone 11",
+      "Reservoir Zone 2",
+      "Reservoir Zone 3",
+      "Reservoir Zone 4",
+      "Reservoir Zone 5",
+      "Reservoir Zone 6",
+      "Reservoir Zone 7",
+      "Reservoir Zone 8",
+      "Reservoir Zone 9"
+    ],
+    "date_start_utc": "2025-01-28",
+    "date_end_utc": "2026-01-28",
+    "raw_unit": "m3/h (15-min interval outflow)",
+    "files": [
+      {
+        "filename": "soweki_wdd_1.csv",
+        "size_bytes": 1705711
+      },
+      {
+        "filename": "soweki_wdd_10.csv",
+        "size_bytes": 2211644
+      },
+      {
+        "filename": "soweki_wdd_11.csv",
+        "size_bytes": 2502516
+      },
+      {
+        "filename": "soweki_wdd_2.csv",
+        "size_bytes": 2538974
+      },
+      {
+        "filename": "soweki_wdd_3.csv",
+        "size_bytes": 2500993
+      },
+      {
+        "filename": "soweki_wdd_4.csv",
+        "size_bytes": 1704882
+      },
+      {
+        "filename": "soweki_wdd_5.csv",
+        "size_bytes": 2287875
+      },
+      {
+        "filename": "soweki_wdd_6.csv",
+        "size_bytes": 2288996
+      },
+      {
+        "filename": "soweki_wdd_7.csv",
+        "size_bytes": 2561790
+      },
+      {
+        "filename": "soweki_wdd_8.csv",
+        "size_bytes": 2128887
+      },
+      {
+        "filename": "soweki_wdd_9.csv",
+        "size_bytes": 2519106
+      }
+    ]
+  },
+  "cleaning_report": {
+    "raw_interval_rows": 353330,
+    "dropped_null_or_negative_rows": 0,
+    "dropped_duplicate_rows": 280,
+    "raw_zone_days": 3745,
+    "dropped_incomplete_days": 20,
+    "dropped_documented_anomaly_days": 9,
+    "dropped_zero_or_dropout_days": 6,
+    "clean_zone_days": 3710,
+    "date_start": "2025-01-29",
+    "date_end": "2026-01-28",
+    "zones_count": 11,
+    "train_outliers_winsorized": 11,
+    "feature_rows_total": 3556,
+    "train_rows": 3031,
+    "test_rows": 525,
+    "train_date_range": [
+      "2025-02-12",
+      "2025-11-18"
+    ],
+    "test_date_range": [
+      "2025-11-19",
+      "2026-01-28"
+    ]
+  }
+}

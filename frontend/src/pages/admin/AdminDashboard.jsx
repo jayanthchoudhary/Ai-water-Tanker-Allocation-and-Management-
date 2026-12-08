@@ -10,9 +10,10 @@ import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
 import LoadingState from '../../components/common/LoadingState';
 import EmergencyNotificationPopup from '../../components/common/EmergencyNotificationPopup';
-import { mockDashboardStats, mockOrders, mockDeliveries, mockPredictions, mockTankers } from '../../data/mockData';
 import orderApi from '../../services/orderApi';
 import analyticsApi from '../../services/analyticsApi';
+import predictionApi from '../../services/predictionApi';
+import deliveryApi from '../../services/deliveryApi';
 import { mapBackendOrder } from '../../utils/orderMapper';
 
 const ORDER_STATUS_COLORS = {
@@ -25,8 +26,19 @@ const ORDER_STATUS_COLORS = {
 };
 
 export default function AdminDashboard() {
-  const [stats, setStats] = useState(mockDashboardStats);
+  const [stats, setStats] = useState({
+    totalOrders: 0,
+    pendingOrders: 0,
+    availableTankers: 0,
+    totalTankers: 0,
+    activeDeliveries: 0,
+    emergencyOrders: 0,
+    todaysDemand: 0,
+  });
   const [orders, setOrders] = useState([]);
+  const [demandChartData, setDemandChartData] = useState([]);
+  const [tankerUtilData, setTankerUtilData] = useState([]);
+  const [activeDeliveries, setActiveDeliveries] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeEmergencyAlert, setActiveEmergencyAlert] = useState(null);
   const [alertDismissed, setAlertDismissed] = useState(false);
@@ -34,37 +46,62 @@ export default function AdminDashboard() {
   useEffect(() => {
     const loadDashboardData = async () => {
       try {
-        // 1. Fetch real stats from database
-        const [statsRes, ordersRes] = await Promise.allSettled([
+        const [statsRes, ordersRes, predRes, utilRes, activeDelRes] = await Promise.allSettled([
           analyticsApi.getDashboardStats(),
           orderApi.getAll(),
+          predictionApi.getDailyPredictions(),
+          analyticsApi.getTankerUtilization(),
+          deliveryApi.getActive(),
         ]);
 
         if (statsRes.status === 'fulfilled' && statsRes.value?.data) {
           const s = statsRes.value.data;
           setStats({
-            totalOrders: s.orders?.total ?? mockDashboardStats.totalOrders,
-            pendingOrders: s.orders?.pending ?? mockDashboardStats.pendingOrders,
-            availableTankers: s.fleet?.available ?? mockDashboardStats.availableTankers,
-            totalTankers: s.fleet?.total ?? mockDashboardStats.totalTankers,
-            activeDeliveries: s.orders?.active_deliveries ?? mockDashboardStats.activeDeliveries,
-            emergencyOrders: s.orders?.emergency ?? mockDashboardStats.emergencyOrders,
-            todaysDemand: mockDashboardStats.todaysDemand,
+            totalOrders: s.orders?.total ?? 0,
+            pendingOrders: s.orders?.pending ?? 0,
+            availableTankers: s.fleet?.available ?? 0,
+            totalTankers: s.fleet?.total ?? 0,
+            activeDeliveries: s.orders?.active_deliveries ?? 0,
+            emergencyOrders: s.orders?.emergency ?? 0,
+            todaysDemand: s.demand?.predicted_daily_litres ?? s.demand?.pending_requested_litres ?? 0,
           });
         }
 
         if (ordersRes.status === 'fulfilled' && ordersRes.value?.data) {
           const raw = ordersRes.value.data.orders || (Array.isArray(ordersRes.value.data) ? ordersRes.value.data : []);
-          if (raw.length > 0) {
-            setOrders(raw.map(mapBackendOrder));
-          } else {
-            setOrders([]);
-          }
+          setOrders(raw.map(mapBackendOrder));
         } else {
           setOrders([]);
         }
+
+        if (predRes.status === 'fulfilled' && Array.isArray(predRes.value?.data)) {
+          setDemandChartData(predRes.value.data.slice(-14));
+        }
+
+        if (utilRes.status === 'fulfilled' && Array.isArray(utilRes.value?.data)) {
+          setTankerUtilData(
+            utilRes.value.data.map(t => ({
+              name: t.vehicle,
+              utilization: t.status === 'in_transit' ? Math.max(50, Math.min(100, (t.trips || 1) * 25)) : Math.min(100, (t.trips || 0) * 20),
+              trips: t.trips || 0,
+            }))
+          );
+        }
+
+        if (activeDelRes.status === 'fulfilled' && Array.isArray(activeDelRes.value?.data)) {
+          setActiveDeliveries(
+            activeDelRes.value.data.map(d => ({
+              id: d.id,
+              status: d.delivery_status || d.status,
+              driverName: d.driver_name || `Driver #${d.driver_id}`,
+              customerName: d.customer_name || 'Customer',
+              quantity: d.quantity || 0,
+              distance: d.distance || 0,
+            }))
+          );
+        }
       } catch (err) {
-        console.warn('[AdminDashboard] Loading fallback data:', err);
+        console.warn('[AdminDashboard] Error loading dashboard data:', err);
         setOrders([]);
       } finally {
         setLoading(false);
@@ -93,43 +130,48 @@ export default function AdminDashboard() {
   const displayOrders = orders;
 
   // Chart data
-  const demandChartData = mockPredictions.daily.slice(0, 7);
   const orderStatusData = Object.entries(
     displayOrders.reduce((acc, o) => { acc[o.status] = (acc[o.status] || 0) + 1; return acc; }, {})
   ).map(([name, value]) => ({ name: name.replace(/_/g, ' '), value }));
 
-  const tankerUtilData = mockTankers.map(t => ({ name: t.id, utilization: t.utilization }));
-
   const recentOrders = [...displayOrders].sort((a, b) => new Date(b.requestDate) - new Date(a.requestDate)).slice(0, 5);
   const emergencyOrders = displayOrders.filter(o => o.isEmergency);
-  const activeDeliveries = mockDeliveries.filter(d => ['in_transit', 'assigned', 'picked_up'].includes(d.status));
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Admin Dashboard</h1>
-          <p className="text-sm text-gray-500 mt-0.5">Operations overview · {new Date().toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link to="/admin/orders" className="btn btn-secondary btn-sm">
-            <Eye size={14} /> View Orders
-          </Link>
-          <Link to="/admin/allocations" className="btn btn-primary btn-sm">
-            <Zap size={14} /> Run Allocation
-          </Link>
+      {/* Hero Command Header */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0B1120] via-[#131C31] to-[#1E293B] p-6 text-white shadow-lg shadow-slate-900/10 border border-slate-800/80">
+        <div className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-blue-500/15 blur-3xl" />
+        <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.12] text-[11px] font-semibold text-blue-200 mb-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Command Overview · {new Date().toLocaleDateString('en-IN', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white">Water Logistics Control Center</h1>
+            <p className="text-xs sm:text-sm text-slate-300 mt-1">
+              {stats.pendingOrders} pending order(s) · {stats.availableTankers}/{stats.totalTankers} tankers ready · {stats.emergencyOrders} emergency alert(s)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link to="/admin/orders" className="btn btn-sm bg-white/10 hover:bg-white/15 text-white border border-white/15">
+              <Eye size={14} /> View Orders
+            </Link>
+            <Link to="/admin/allocations" className="btn btn-sm btn-primary border-0">
+              <Zap size={14} /> Run Allocation
+            </Link>
+          </div>
         </div>
       </div>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <KpiCard title="Total Orders" value={stats.totalOrders.toLocaleString()} icon={ClipboardList} color="navy" trend="up" trendValue="+12% this month" />
+        <KpiCard title="Total Orders" value={stats.totalOrders.toLocaleString()} icon={ClipboardList} color="navy" subtitle="From MySQL orders" />
         <KpiCard title="Pending Orders" value={stats.pendingOrders} icon={Clock} color="orange" subtitle="Awaiting allocation" />
         <KpiCard title="Available Tankers" value={`${stats.availableTankers}/${stats.totalTankers}`} icon={Truck} color="green" />
-        <KpiCard title="Active Deliveries" value={stats.activeDeliveries} icon={Package} color="blue" trend="up" trendValue="3 en route" />
+        <KpiCard title="Active Deliveries" value={stats.activeDeliveries} icon={Package} color="blue" subtitle={`${activeDeliveries.length} in workflow`} />
         <KpiCard title="Emergency Orders" value={stats.emergencyOrders} icon={AlertTriangle} color="red" subtitle="Immediate attention" />
-        <KpiCard title="Today's Demand" value={`${(stats.todaysDemand / 1000).toFixed(0)}K L`} icon={Droplets} color="purple" trend="up" trendValue="+8% vs avg" />
+        <KpiCard title="Forecasted Demand" value={stats.todaysDemand >= 1000 ? `${(stats.todaysDemand / 1000).toFixed(0)}K L` : `${stats.todaysDemand} L`} icon={Droplets} color="purple" subtitle="ML daily prediction" />
       </div>
 
       {/* Charts Row */}
@@ -150,8 +192,8 @@ export default function AdminDashboard() {
                 <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `${v / 1000}K`} />
                 <Tooltip formatter={(v) => `${v?.toLocaleString()} L`} labelFormatter={(v) => new Date(v).toLocaleDateString('en-IN', { dateStyle: 'medium' })} />
                 <Legend wrapperStyle={{ fontSize: '11px' }} />
-                <Line type="monotone" dataKey="actual" stroke="#102a43" strokeWidth={2} dot={{ r: 3 }} name="Actual" />
-                <Line type="monotone" dataKey="predicted" stroke="#2563eb" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 3 }} name="Predicted" />
+                <Line type="monotone" dataKey="actual" stroke="#0F172A" strokeWidth={2.5} dot={{ r: 2 }} name="Actual" connectNulls={false} />
+                <Line type="monotone" dataKey="predicted" stroke="#2563EB" strokeWidth={2.5} strokeDasharray="5 5" dot={{ r: 2 }} name="Predicted" />
               </LineChart>
             </ResponsiveContainer>
           </div>
@@ -303,25 +345,45 @@ export default function AdminDashboard() {
       {/* Quick Actions */}
       <div className="card">
         <div className="card-header">
-          <h3 className="text-sm font-semibold text-gray-800">Quick Actions</h3>
+          <h3 className="text-sm font-semibold text-slate-800">Quick Command Actions</h3>
         </div>
         <div className="card-body">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <Link to="/admin/orders" className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-navy-300 hover:bg-navy-50/50 transition-colors">
-              <Plus size={18} className="text-navy-600" />
-              <span className="text-sm font-medium text-gray-700">New Order</span>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+            <Link to="/admin/orders" className="group flex items-center gap-3 p-3.5 rounded-xl border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/40 transition-all">
+              <div className="p-2 rounded-lg bg-navy-50 text-navy-700 group-hover:bg-navy-800 group-hover:text-white transition-colors">
+                <Plus size={17} />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-slate-800">New Order</span>
+                <span className="block text-[10px] text-slate-400">Create &amp; pin request</span>
+              </div>
             </Link>
-            <Link to="/admin/allocations" className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-navy-300 hover:bg-navy-50/50 transition-colors">
-              <Zap size={18} className="text-navy-600" />
-              <span className="text-sm font-medium text-gray-700">Run Allocation</span>
+            <Link to="/admin/allocations" className="group flex items-center gap-3 p-3.5 rounded-xl border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/40 transition-all">
+              <div className="p-2 rounded-lg bg-sky-50 text-sky-700 group-hover:bg-sky-600 group-hover:text-white transition-colors">
+                <Zap size={17} />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-slate-800">Run Allocation</span>
+                <span className="block text-[10px] text-slate-400">OR-Tools dispatch</span>
+              </div>
             </Link>
-            <Link to="/admin/tracking" className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-navy-300 hover:bg-navy-50/50 transition-colors">
-              <TrendingUp size={18} className="text-navy-600" />
-              <span className="text-sm font-medium text-gray-700">Live Tracking</span>
+            <Link to="/admin/tracking" className="group flex items-center gap-3 p-3.5 rounded-xl border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/40 transition-all">
+              <div className="p-2 rounded-lg bg-emerald-50 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                <TrendingUp size={17} />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-slate-800">Delivery Pins</span>
+                <span className="block text-[10px] text-slate-400">OpenStreetMap view</span>
+              </div>
             </Link>
-            <Link to="/admin/predictions" className="flex items-center gap-3 p-3 rounded-lg border border-gray-200 hover:border-navy-300 hover:bg-navy-50/50 transition-colors">
-              <TrendingUp size={18} className="text-navy-600" />
-              <span className="text-sm font-medium text-gray-700">AI Predictions</span>
+            <Link to="/admin/predictions" className="group flex items-center gap-3 p-3.5 rounded-xl border border-slate-200/90 hover:border-sky-300 hover:bg-sky-50/40 transition-all">
+              <div className="p-2 rounded-lg bg-indigo-50 text-indigo-700 group-hover:bg-indigo-600 group-hover:text-white transition-colors">
+                <TrendingUp size={17} />
+              </div>
+              <div className="min-w-0">
+                <span className="block text-xs font-bold text-slate-800">Monthly Forecast</span>
+                <span className="block text-[10px] text-slate-400">Next-month analysis</span>
+              </div>
             </Link>
           </div>
         </div>

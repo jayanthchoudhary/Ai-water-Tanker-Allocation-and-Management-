@@ -3,8 +3,9 @@ import { useAuth } from '../../context/AuthContext';
 import {
   LayoutDashboard, ClipboardList, Truck, Users, Zap, MapPin,
   Brain, Package, BarChart3, Settings, UserCircle, Plus,
-  History, Navigation, CheckSquare, LogOut, Droplets, X, Compass
+  History, Navigation, CheckSquare, LogOut, X, Compass, Radio
 } from 'lucide-react';
+import BrandLogo from '../common/BrandLogo';
 
 const adminNav = [
   { label: 'Dashboard', path: '/admin', icon: LayoutDashboard },
@@ -24,6 +25,7 @@ const operatorNav = [
   { label: 'Regional Hub', path: '/operator', icon: Compass },
   { label: 'Zone Orders', path: '/operator/orders', icon: ClipboardList },
   { label: 'Zone Fleet', path: '/operator/fleet', icon: Truck },
+  { label: 'Live Tracking', path: '/operator/tracking', icon: Radio },
   { label: 'Profile', path: '/operator/profile', icon: UserCircle },
 ];
 
@@ -55,33 +57,31 @@ export default function Sidebar({ isOpen, onClose }) {
     <>
       {/* Mobile overlay */}
       {isOpen && (
-        <div className="lg:hidden fixed inset-0 bg-black/50 z-40" onClick={onClose} />
+        <div className="lg:hidden fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-40" onClick={onClose} />
       )}
 
       <aside className={`
-        fixed top-0 left-0 bottom-0 w-64 bg-sidebar-bg z-50
+        fixed top-0 left-0 bottom-0 w-64 bg-gradient-to-b from-[#0B1120] via-[#0F172A] to-[#131C31] z-50
+        border-r border-white/[0.06] shadow-2xl lg:shadow-none
         transform transition-transform duration-200 ease-out
         ${isOpen ? 'translate-x-0' : '-translate-x-full'}
         lg:translate-x-0 lg:static lg:z-auto
         flex flex-col
       `}>
         {/* Brand */}
-        <div className="flex items-center gap-3 px-5 py-5 border-b border-white/10">
-          <div className="p-2 bg-white/10 rounded-lg">
-            <Droplets size={22} className="text-blue-300" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold text-white tracking-tight">AquaFlow</h1>
-            <p className="text-[10px] text-sidebar-text uppercase tracking-wider">Water Tanker Mgmt</p>
-          </div>
-          <button onClick={onClose} className="lg:hidden ml-auto p-1 text-sidebar-text hover:text-white cursor-pointer">
+        <div className="flex items-center justify-between px-4 py-4 border-b border-white/[0.07]">
+          <BrandLogo size={36} showText />
+          <button onClick={onClose} className="lg:hidden ml-auto p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer">
             <X size={18} />
           </button>
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto py-3 px-3">
-          <div className="space-y-0.5">
+        <nav className="flex-1 overflow-y-auto py-4 px-3">
+          <p className="px-3 mb-2 text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            {user?.role ? `${user.role} Workspace` : 'Navigation'}
+          </p>
+          <div className="space-y-1">
             {navItems.map((item) => (
               <NavLink
                 key={item.path}
@@ -89,38 +89,49 @@ export default function Sidebar({ isOpen, onClose }) {
                 end={item.path === '/admin' || item.path === '/operator' || item.path === '/customer' || item.path === '/driver'}
                 onClick={onClose}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 ${
+                  `group relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 ${
                     isActive
-                      ? 'bg-sidebar-active text-sidebar-text-active'
-                      : 'text-sidebar-text hover:bg-sidebar-hover hover:text-sidebar-text-active'
+                      ? 'bg-blue-600/15 text-white font-semibold border border-blue-500/25 shadow-sm'
+                      : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100'
                   }`
                 }
               >
-                <item.icon size={18} strokeWidth={1.8} />
-                {item.label}
+                {({ isActive }) => (
+                  <>
+                    {isActive && (
+                      <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-blue-400" />
+                    )}
+                    <item.icon
+                      size={17}
+                      strokeWidth={isActive ? 2.1 : 1.8}
+                      className={isActive ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300 transition-colors'}
+                    />
+                    <span>{item.label}</span>
+                  </>
+                )}
               </NavLink>
             ))}
           </div>
         </nav>
 
         {/* User section */}
-        <div className="border-t border-white/10 px-4 py-4">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center text-white font-semibold text-sm">
-              {user?.name?.charAt(0) || 'U'}
+        <div className="border-t border-white/[0.07] p-3.5 bg-black/20">
+          <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07] mb-2.5">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-sm shrink-0">
+              {user?.name?.charAt(0)?.toUpperCase() || 'U'}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-white truncate">{user?.name}</p>
-              <p className="text-[10px] text-sidebar-text capitalize">
+              <p className="text-xs font-semibold text-white truncate">{user?.name}</p>
+              <p className="text-[10px] text-slate-400 capitalize truncate">
                 {user?.role} {user?.zone ? `• ${user.zone}` : ''}
               </p>
             </div>
           </div>
           <button
             onClick={logout}
-            className="flex items-center gap-2 w-full px-3 py-2 text-sm text-sidebar-text hover:text-white hover:bg-sidebar-hover rounded-lg transition-colors cursor-pointer"
+            className="flex items-center justify-center gap-2 w-full px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-white/[0.04] hover:bg-rose-500/15 border border-white/[0.07] hover:border-rose-400/30 rounded-xl transition-all cursor-pointer"
           >
-            <LogOut size={16} />
+            <LogOut size={15} />
             Sign Out
           </button>
         </div>

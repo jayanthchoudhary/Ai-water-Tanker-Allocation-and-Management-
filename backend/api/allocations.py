@@ -1,38 +1,28 @@
+from typing import List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
-from sqlalchemy import text
-from datetime import datetime
-from math import radians, cos, sin, asin, sqrt
+from pydantic import BaseModel
+from sqlalchemy.orm import Session, joinedload
+
 from core.database import get_db
 from core.deps import get_current_user, require_admin
-from models.models import (
-    Order, Allocation, Tanker, Driver,
-    Delivery, OrderStatusHistory
-)
+from models.models import Allocation, Driver, Order, Tanker
 from models.user import User
+from services.geocoding_service import resolve_tanker_coordinates
+from services.osrm_service import get_route_geometry
+from services.route_optimizer import _resolve_order_coords, optimize_tanker_routes
 
 router = APIRouter()
 
 
-def _haversine(lat1, lon1, lat2, lon2) -> float:
-    """Return distance in km between two GPS coordinates."""
-    R = 6371
-    dlat = radians(float(lat2) - float(lat1))
-    dlon = radians(float(lon2) - float(lon1))
-    a = sin(dlat / 2) ** 2 + cos(radians(float(lat1))) * cos(radians(float(lat2))) * sin(dlon / 2) ** 2
-    return 2 * R * asin(sqrt(a))
-
-
-def _priority_score(order: Order) -> float:
-    p_map = {"critical": 4, "high": 3, "normal": 2, "low": 1}
-    base = p_map.get(order.priority, 2)
-    emergency_boost = 3 if order.is_emergency else 1
-    return base * emergency_boost
+class OptimizeRequest(BaseModel):
+    commit: bool = False
+    order_ids: Optional[List[int]] = None
 
 
 @router.get("")
 def list_allocations(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    allocations = db.query(Allocation).all()
+    allocations = db.query(Allocation).order_by(Allocation.allocated_at.desc()).all()
     result = []
     for a in allocations:
         result.append({
@@ -46,8 +36,143 @@ def list_allocations(db: Session = Depends(get_db), current_user: User = Depends
             "allocation_status": a.allocation_status,
             "allocation_score": float(a.allocation_score) if a.allocation_score else None,
             "allocation_reason": a.allocation_reason,
+            "route_sequence": a.route_sequence,
+            "route_batch_id": a.route_batch_id,
+            "predicted_demand_L": a.predicted_demand_L,
         })
     return result
+
+
+@router.get("/routes")
+def get_active_optimized_routes(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return active tanker allocations grouped into ordered delivery route sequences with OSRM geometry."""
+    active_allocs = (
+        db.query(Allocation)
+        .options(
+            joinedload(Allocation.order).joinedload(Order.delivery_location),
+            joinedload(Allocation.order).joinedload(Order.customer),
+            joinedload(Allocation.tanker),
+            joinedload(Allocation.driver).joinedload(Driver.user),
+            joinedload(Allocation.delivery),
+        )
+        .filter(Allocation.allocation_status == "active")
+        .order_by(Allocation.tanker_id.asc(), Allocation.route_sequence.asc(), Allocation.allocated_at.asc())
+        .all()
+    )
+
+    by_tanker = {}
+    for a in active_allocs:
+        by_tanker.setdefault(a.tanker_id, []).append(a)
+
+    routes = []
+    for tanker_id, allocs in by_tanker.items():
+        tanker = allocs[0].tanker
+        driver = allocs[0].driver
+        if not tanker:
+            continue
+        driver_has_gps = bool(driver and driver.current_latitude is not None and driver.current_longitude is not None)
+        tanker_has_gps = bool(tanker and tanker.current_latitude is not None and tanker.current_longitude is not None)
+        has_live_gps = driver_has_gps or tanker_has_gps
+        if driver_has_gps:
+            t_lat, t_lon = float(driver.current_latitude), float(driver.current_longitude)
+        else:
+            t_lat, t_lon = resolve_tanker_coordinates(tanker, db)
+        waypoints = [(t_lat, t_lon)]
+        stops = []
+        total_load = 0
+
+        for idx, a in enumerate(allocs, start=1):
+            o = a.order
+            if not o:
+                continue
+            lat, lon, area = _resolve_order_coords(o)
+            waypoints.append((lat, lon))
+            total_load += int(o.quantity_litres or 0)
+            stops.append({
+                "stop_sequence": a.route_sequence or idx,
+                "allocation_id": a.id,
+                "order_id": o.id,
+                "order_code": f"ORD-2026-{o.id:03d}",
+                "customer_name": o.customer.user.name if (o.customer and o.customer.user) else "Customer",
+                "address": o.delivery_location.address if o.delivery_location else area,
+                "area": area,
+                "lat": lat,
+                "lon": lon,
+                "quantity_litres": o.quantity_litres,
+                "priority": o.priority,
+                "is_emergency": bool(o.is_emergency),
+                "delivery_status": a.delivery.delivery_status if a.delivery else o.status,
+                "cumulative_distance_km": float(a.estimated_distance_km) if a.estimated_distance_km else 0.0,
+                "cumulative_travel_min": a.estimated_travel_min or 0,
+            })
+
+        stored_geom = allocs[0].route_geometry
+        if isinstance(stored_geom, list) and len(stored_geom) >= 2:
+            coords = stored_geom
+            total_km = max((s["cumulative_distance_km"] for s in stops), default=0.0)
+            total_min = max((s["cumulative_travel_min"] for s in stops), default=0)
+            geom_source = "stored_osrm"
+        else:
+            geom = get_route_geometry(waypoints)
+            coords = geom["coordinates"]
+            total_km = geom["distance_km"]
+            total_min = geom["duration_min"]
+            geom_source = geom["source"]
+            # Persist computed geometry so subsequent loads are instant
+            if coords and len(coords) >= 2:
+                for a in allocs:
+                    a.route_geometry = coords
+                    if a.delivery and not a.delivery.route_geometry:
+                        a.delivery.route_geometry = coords
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
+
+        routes.append({
+            "route_batch_id": allocs[0].route_batch_id or f"TANKER-{tanker.id}",
+            "tanker_id": tanker.id,
+            "tanker_code": f"TK-{tanker.id:03d}",
+            "tanker_vehicle": tanker.vehicle_number,
+            "tanker_capacity_litres": tanker.capacity_litres,
+            "tanker_status": tanker.status,
+            "total_load_litres": total_load,
+            "capacity_utilization_pct": round((total_load / max(1, tanker.capacity_litres)) * 100.0, 1),
+            "driver_id": driver.id if driver else None,
+            "driver_name": driver.user.name if (driver and driver.user) else "Driver",
+            "driver_phone": driver.user.phone if (driver and driver.user) else None,
+            "start_coords": {"lat": t_lat, "lon": t_lon},
+            "has_live_gps": has_live_gps,
+            "last_gps_update": (
+                driver.updated_at.isoformat() if (driver_has_gps and driver.updated_at)
+                else (tanker.updated_at.isoformat() if (tanker_has_gps and tanker.updated_at) else None)
+            ),
+            "total_distance_km": total_km,
+            "total_travel_min": total_min,
+            "geometry": coords,
+            "geometry_source": geom_source,
+            "stops": stops,
+        })
+
+    return {"routes": routes, "total_routes": len(routes)}
+
+
+@router.post("/optimize")
+def preview_route_optimization(
+    payload: OptimizeRequest = OptimizeRequest(),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Run Google OR-Tools route optimization (preview by default unless commit=true)."""
+    return optimize_tanker_routes(
+        db=db,
+        current_user_id=current_user.id,
+        commit=payload.commit,
+        order_ids=payload.order_ids,
+    )
 
 
 @router.post("/run")
@@ -55,195 +180,12 @@ def run_allocation(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    AI Allocation Engine:
-    1. Fetch all pending orders sorted by priority score (desc)
-    2. Fetch all available tankers and drivers
-    3. For each order, find the nearest available tanker that can fulfil the volume
-    4. Dynamically pair with an available driver if unassigned
-    5. Create Allocation + Delivery records
-    6. Update order/tanker/driver status in real-time
-    """
-    pending_orders = (
-        db.query(Order)
-        .filter(Order.status == "pending")
-        .all()
+    """Run Google OR-Tools intelligent tanker allocation & route optimization and persist to MySQL."""
+    return optimize_tanker_routes(
+        db=db,
+        current_user_id=current_user.id,
+        commit=True,
     )
-    # Sort by priority score descending (critical+emergency first)
-    pending_orders.sort(key=_priority_score, reverse=True)
-
-    available_tankers = (
-        db.query(Tanker)
-        .filter(Tanker.status == "available")
-        .all()
-    )
-
-    available_drivers = (
-        db.query(Driver)
-        .filter(Driver.availability_status == "available")
-        .all()
-    )
-
-    results = []
-    used_tanker_ids = set()
-    used_driver_ids = set()
-
-    for order in pending_orders:
-        delivery_loc = order.delivery_location
-        # Fallback to Chennai center coords if no coordinates on record
-        dest_lat = float(delivery_loc.latitude) if (delivery_loc and delivery_loc.latitude) else 13.0827
-        dest_lon = float(delivery_loc.longitude) if (delivery_loc and delivery_loc.longitude) else 80.2707
-
-        # 1. Find nearest available tanker with sufficient capacity
-        best_tanker = None
-        best_dist = float("inf")
-
-        for tanker in available_tankers:
-            if tanker.id in used_tanker_ids:
-                continue
-            if tanker.capacity_litres < order.quantity_litres:
-                continue
-
-            t_lat = float(tanker.current_latitude) if tanker.current_latitude else 13.0758
-            t_lon = float(tanker.current_longitude) if tanker.current_longitude else 80.2701
-
-            dist = _haversine(t_lat, t_lon, dest_lat, dest_lon)
-            if dist < best_dist:
-                best_dist = dist
-                best_tanker = tanker
-
-        if not best_tanker:
-            results.append({
-                "order_id": order.id,
-                "order_code": f"ORD-2026-{order.id:03d}",
-                "customer_name": order.customer.user.name if (order.customer and order.customer.user) else "Customer",
-                "order_priority": order.priority,
-                "order_quantity": order.quantity_litres,
-                "status": "insufficient_capacity",
-                "reason": f"No available tanker with capacity >= {order.quantity_litres:,} L",
-            })
-            continue
-
-        # 2. Find driver for this tanker
-        driver = None
-        if best_tanker.assigned_driver_id and best_tanker.assigned_driver_id not in used_driver_ids:
-            driver = db.query(Driver).filter(
-                Driver.id == best_tanker.assigned_driver_id,
-                Driver.availability_status == "available"
-            ).first()
-
-        # If no assigned driver, dynamically pair with an available driver
-        if not driver:
-            for d in available_drivers:
-                if d.id not in used_driver_ids:
-                    driver = d
-                    break
-
-        if not driver:
-            results.append({
-                "order_id": order.id,
-                "order_code": f"ORD-2026-{order.id:03d}",
-                "customer_name": order.customer.user.name if (order.customer and order.customer.user) else "Customer",
-                "order_priority": order.priority,
-                "order_quantity": order.quantity_litres,
-                "tanker_id": best_tanker.id,
-                "tanker_code": f"TK-{best_tanker.id:03d}",
-                "tanker_vehicle": best_tanker.vehicle_number,
-                "tanker_capacity": best_tanker.capacity_litres,
-                "status": "no_driver_available",
-                "reason": "Fleet has no available commercial drivers. Please register a driver account.",
-            })
-            continue
-
-        # 3. Compute AI match scores
-        dist_score = max(0, 1 - best_dist / 100)
-        p_score = _priority_score(order) / 12  # max = 12 (critical + emergency)
-        cap_score = min(1, order.quantity_litres / best_tanker.capacity_litres)
-        alloc_score = round((p_score * 0.4 + dist_score * 0.4 + cap_score * 0.2), 4)
-        travel_min = max(10, int((best_dist / 40) * 60))  # assume avg 40 km/h
-
-        # 4. Create allocation record
-        allocation = Allocation(
-            order_id=order.id,
-            tanker_id=best_tanker.id,
-            driver_id=driver.id,
-            estimated_distance_km=round(best_dist, 3),
-            estimated_travel_min=travel_min,
-            allocation_status="active",
-            allocation_score=alloc_score,
-            allocation_reason=(
-                f"Priority: {order.priority} | Emergency: {order.is_emergency} | "
-                f"Distance: {best_dist:.1f} km | Score: {alloc_score}"
-            ),
-            allocated_by=current_user.id,
-        )
-        db.add(allocation)
-        db.flush()
-
-        # 5. Create delivery record
-        delivery = Delivery(
-            order_id=order.id,
-            allocation_id=allocation.id,
-            tanker_id=best_tanker.id,
-            driver_id=driver.id,
-            destination_location_id=order.delivery_location_id,
-            delivery_status="scheduled",
-        )
-        db.add(delivery)
-
-        # 6. Update entity statuses
-        prev_status = order.status
-        order.status = "allocated"
-        best_tanker.status = "in_transit"
-        driver.availability_status = "on_duty"
-        used_tanker_ids.add(best_tanker.id)
-        used_driver_ids.add(driver.id)
-
-        db.add(OrderStatusHistory(
-            order_id=order.id,
-            previous_status=prev_status,
-            new_status="allocated",
-            changed_by=current_user.id,
-            change_reason="AI allocation engine assigned tanker and driver",
-        ))
-
-        driver_user = driver.user.name if driver.user else f"Driver #{driver.id}"
-        results.append({
-            "allocation_id": allocation.id,
-            "order_id": order.id,
-            "order_code": f"ORD-2026-{order.id:03d}",
-            "customer_name": order.customer.user.name if (order.customer and order.customer.user) else "Customer",
-            "order_priority": order.priority,
-            "order_quantity": order.quantity_litres,
-            "is_emergency": order.is_emergency,
-            "tanker_id": best_tanker.id,
-            "tanker_code": f"TK-{best_tanker.id:03d}",
-            "tanker_vehicle": best_tanker.vehicle_number,
-            "tanker_capacity": best_tanker.capacity_litres,
-            "driver_id": driver.id,
-            "driver_name": driver_user,
-            "distance_km": round(best_dist, 2),
-            "estimated_travel_min": travel_min,
-            "status": "allocated",
-            "allocation_score": alloc_score,
-            "factors": {
-                "priorityScore": int(p_score * 100),
-                "distanceScore": int(dist_score * 100),
-                "capacityMatch": int(cap_score * 100),
-                "availability": 100,
-            },
-        })
-
-    db.commit()
-    allocated = [r for r in results if r["status"] == "allocated"]
-    return {
-        "allocations": results,
-        "summary": {
-            "total": len(results),
-            "allocated": len(allocated),
-            "unallocated": len(results) - len(allocated),
-        }
-    }
 
 
 @router.patch("/{allocation_id}/approve")

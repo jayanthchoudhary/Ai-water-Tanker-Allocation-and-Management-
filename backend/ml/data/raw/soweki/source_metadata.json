@@ -1,0 +1,76 @@
+{
+  "source_type": "external_soweki_zenodo",
+  "dataset_name": "SOWEKI Water Demand Dataset",
+  "provider": "DFKI / Federal Ministry of Research, Technology and Space (Germany)",
+  "license": "CC BY 4.0",
+  "doi": "10.5281/zenodo.19627517",
+  "api_url": "https://zenodo.org/api/records/19627517",
+  "downloaded_at_utc": "2026-12-08T12:13:11.220279+00:00",
+  "used_local_cache": true,
+  "lookback_days": 365,
+  "full_dataset_rows": 721395,
+  "last_year_rows": 353330,
+  "zones_count": 11,
+  "zones": [
+    "Reservoir Zone 1",
+    "Reservoir Zone 10",
+    "Reservoir Zone 11",
+    "Reservoir Zone 2",
+    "Reservoir Zone 3",
+    "Reservoir Zone 4",
+    "Reservoir Zone 5",
+    "Reservoir Zone 6",
+    "Reservoir Zone 7",
+    "Reservoir Zone 8",
+    "Reservoir Zone 9"
+  ],
+  "date_start_utc": "2025-01-28",
+  "date_end_utc": "2026-01-28",
+  "raw_unit": "m3/h (15-min interval outflow)",
+  "files": [
+    {
+      "filename": "soweki_wdd_1.csv",
+      "size_bytes": 1705711
+    },
+    {
+      "filename": "soweki_wdd_10.csv",
+      "size_bytes": 2211644
+    },
+    {
+      "filename": "soweki_wdd_11.csv",
+      "size_bytes": 2502516
+    },
+    {
+      "filename": "soweki_wdd_2.csv",
+      "size_bytes": 2538974
+    },
+    {
+      "filename": "soweki_wdd_3.csv",
+      "size_bytes": 2500993
+    },
+    {
+      "filename": "soweki_wdd_4.csv",
+      "size_bytes": 1704882
+    },
+    {
+      "filename": "soweki_wdd_5.csv",
+      "size_bytes": 2287875
+    },
+    {
+      "filename": "soweki_wdd_6.csv",
+      "size_bytes": 2288996
+    },
+    {
+      "filename": "soweki_wdd_7.csv",
+      "size_bytes": 2561790
+    },
+    {
+      "filename": "soweki_wdd_8.csv",
+      "size_bytes": 2128887
+    },
+    {
+      "filename": "soweki_wdd_9.csv",
+      "size_bytes": 2519106
+    }
+  ]
+}

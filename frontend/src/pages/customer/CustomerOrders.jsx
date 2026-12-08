@@ -62,7 +62,15 @@ export default function CustomerOrders() {
     },
     { key: 'tankerId', label: 'Tanker', render: (v) => v || '—' },
     { key: 'driverName', label: 'Driver', render: (v) => v || '—' },
-    { key: 'estimatedETA', label: 'ETA', render: (v) => v ? new Date(v).toLocaleTimeString('en-IN', { timeStyle: 'short' }) : '—' },
+    {
+      key: 'estimatedETA',
+      label: 'ETA',
+      render: (v) => {
+        if (!v) return '—';
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? v : d.toLocaleTimeString('en-IN', { timeStyle: 'short' });
+      },
+    },
     { key: 'status', label: 'Status', sortable: true, render: (v) => <StatusBadge status={v} /> },
     { key: 'actions', label: '', render: (_, row) => (
       <button onClick={(e) => { e.stopPropagation(); setSelected(row); }} className="p-1 rounded hover:bg-gray-100 text-gray-400 hover:text-navy-600 cursor-pointer"><Eye size={16} /></button>
@@ -124,7 +132,12 @@ export default function CustomerOrders() {
               <InfoRow label="Status" value={<StatusBadge status={selected.status} />} />
               {selected.tankerId && <InfoRow label="Tanker" value={selected.tankerId} />}
               {selected.driverName && <InfoRow label="Driver" value={selected.driverName} />}
-              {selected.estimatedETA && <InfoRow label="ETA" value={new Date(selected.estimatedETA).toLocaleString('en-IN')} />}
+              {selected.estimatedETA && (
+                <InfoRow
+                  label="ETA"
+                  value={Number.isNaN(new Date(selected.estimatedETA).getTime()) ? selected.estimatedETA : new Date(selected.estimatedETA).toLocaleString('en-IN')}
+                />
+              )}
               {selected.notes && <InfoRow label="Notes" value={selected.notes} />}
             </div>
             <div>

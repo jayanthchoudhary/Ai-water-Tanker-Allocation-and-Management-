@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
-import { Droplets, LogIn, UserPlus, User, Truck, Shield, Eye, EyeOff, Lock, KeyRound, MapPin, Award, Compass, Building2 } from 'lucide-react';
+import {
+  LogIn, UserPlus, User, Truck, Shield, Eye, EyeOff, Lock, MapPin, Award, Compass, Brain, Zap
+} from 'lucide-react';
+import BrandLogo from '../../components/common/BrandLogo';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -108,40 +111,95 @@ export default function LoginPage() {
   const updateSignup = (field, val) => setSignupForm(prev => ({ ...prev, [field]: val }));
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-900 via-navy-800 to-navy-950 p-4 py-8">
-      <div className="w-full max-w-md">
-        {/* Brand */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center p-3 bg-white/10 rounded-2xl mb-3 shadow-inner">
-            <Droplets size={36} className="text-blue-300" />
+    <div className="min-h-screen relative overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#090D16] via-[#0F172A] to-[#172554] p-4 py-8">
+      {/* Subtle atmospheric glow */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div className="absolute -top-28 -left-24 w-96 h-96 rounded-full bg-blue-500/15 blur-3xl" />
+        <div className="absolute -bottom-32 -right-24 w-[28rem] h-[28rem] rounded-full bg-sky-500/10 blur-3xl" />
+      </div>
+
+      <div className="relative w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left Feature Showcase (Desktop) */}
+        <div className="hidden lg:flex lg:col-span-6 flex-col justify-between p-8 rounded-3xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.09] text-white shadow-2xl">
+          <div>
+            <div className="inline-flex items-center px-3.5 py-2 rounded-2xl bg-white/[0.06] border border-white/[0.1] mb-6">
+              <BrandLogo size={40} showText />
+            </div>
+
+            <h1 className="text-3xl font-extrabold tracking-tight leading-tight text-white">
+              Intelligent Water Tanker Allocation &amp; Dispatch
+            </h1>
+            <p className="text-sm text-slate-300 mt-3 leading-relaxed">
+              Manage fleet allocation, monthly zone demand projections, emergency dispatch, and exact OpenStreetMap delivery locations in one unified portal.
+            </p>
+
+            <div className="mt-7 space-y-3.5">
+              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/[0.04] border border-white/[0.08]">
+                <div className="p-2 rounded-xl bg-blue-500/20 text-blue-300 shrink-0">
+                  <Brain size={18} />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-white">Monthly Demand Prediction</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">Identify high and low water-demand zones for upcoming months with trained ML models.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/[0.04] border border-white/[0.08]">
+                <div className="p-2 rounded-xl bg-indigo-500/20 text-indigo-300 shrink-0">
+                  <Zap size={18} />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-white">OR-Tools Route Optimization</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">Capacity-aware multi-stop tanker scheduling with automated emergency prioritization.</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-white/[0.04] border border-white/[0.08]">
+                <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300 shrink-0">
+                  <MapPin size={18} />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-white">Exact OpenStreetMap Pinning</p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">Customers drop exact draggable delivery pins with smart landmark resolution.</p>
+                </div>
+              </div>
+            </div>
           </div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">AI WaterTanker</h1>
-          <p className="text-sm text-navy-300 mt-0.5">Water Allocation &amp; Fleet Management Platform</p>
+
+          <div className="pt-6 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+            <span>4 Role Portals: Admin · Operator · Customer · Driver</span>
+            <span className="font-semibold text-blue-300">FastAPI + MySQL + React</span>
+          </div>
         </div>
 
-        {/* Auth Container Card */}
-        <div className="bg-white rounded-2xl shadow-2xl p-6 border border-gray-100">
-          {/* Navigation Mode Tabs: Sign In / Create Account */}
-          <div className="flex bg-gray-100 p-1 rounded-xl mb-6">
-            <button
-              type="button"
-              onClick={() => setMode('signin')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                mode === 'signin' ? 'bg-white text-navy-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              <LogIn size={15} /> Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('signup')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
-                mode === 'signup' ? 'bg-white text-navy-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              <UserPlus size={15} /> Create Account
-            </button>
+        {/* Right Auth Container */}
+        <div className="lg:col-span-6 w-full max-w-md mx-auto lg:max-w-none flex flex-col justify-center">
+          {/* Mobile Brand: Only logo + project name */}
+          <div className="flex flex-col items-center text-center mb-5 lg:hidden">
+            <BrandLogo size={50} showText />
           </div>
+
+          {/* Auth Container Card */}
+          <div className="bg-white rounded-3xl shadow-2xl shadow-black/30 p-6 sm:p-7 border border-white/80">
+            {/* Navigation Mode Tabs: Sign In / Create Account */}
+            <div className="flex bg-slate-100 p-1 rounded-2xl mb-6">
+              <button
+                type="button"
+                onClick={() => setMode('signin')}
+                className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  mode === 'signin' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <LogIn size={15} /> Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('signup')}
+                className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                  mode === 'signup' ? 'bg-white text-navy-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <UserPlus size={15} /> Create Account
+              </button>
+            </div>
 
           {/* ─────────────────── SIGN IN FORM ─────────────────── */}
           {mode === 'signin' && (
@@ -499,9 +557,10 @@ export default function LoginPage() {
           )}
         </div>
 
-        <p className="text-center text-[10px] text-navy-400 mt-5">
-          © 2026 AI WaterTanker · Intelligent Water Allocation &amp; Fleet Management
-        </p>
+          <p className="text-center text-[11px] text-slate-400 mt-4 lg:hidden">
+            © 2026 AquaFlow · Intelligent Water Allocation &amp; Fleet Management
+          </p>
+        </div>
       </div>
     </div>
   );

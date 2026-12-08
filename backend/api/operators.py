@@ -10,6 +10,9 @@ from models.models import (
     Allocation, Delivery, OrderStatusHistory, Location
 )
 from models.user import User
+from services.geocoding_service import resolve_tanker_coordinates
+from services.osrm_service import get_route_geometry
+from services.route_optimizer import _resolve_order_coords
 
 router = APIRouter()
 
@@ -215,6 +218,7 @@ def get_my_operator_hub(
     )
     drivers_list = []
     for d in drivers_q:
+        d_has_gps = d.current_latitude is not None and d.current_longitude is not None
         drivers_list.append({
             "id": d.id,
             "user_id": d.user_id,
@@ -225,6 +229,10 @@ def get_my_operator_hub(
             "availability_status": d.availability_status,
             "zone": d.zone or op.zone,
             "assigned_operator_id": d.assigned_operator_id,
+            "current_latitude": float(d.current_latitude) if d.current_latitude is not None else None,
+            "current_longitude": float(d.current_longitude) if d.current_longitude is not None else None,
+            "has_live_gps": d_has_gps,
+            "last_gps_update": d.updated_at.isoformat() if (d_has_gps and d.updated_at) else None,
             "rating": float(d.rating) if d.rating else 5.0,
             "total_deliveries": d.total_deliveries,
         })
@@ -237,6 +245,7 @@ def get_my_operator_hub(
     )
     tankers_list = []
     for t in tankers_q:
+        t_has_gps = t.current_latitude is not None and t.current_longitude is not None
         tankers_list.append({
             "id": t.id,
             "vehicle_number": t.vehicle_number,
@@ -246,6 +255,9 @@ def get_my_operator_hub(
             "fuel_type": t.fuel_type,
             "zone": t.zone or op.zone,
             "assigned_operator_id": t.assigned_operator_id,
+            "current_latitude": float(t.current_latitude) if t.current_latitude is not None else None,
+            "current_longitude": float(t.current_longitude) if t.current_longitude is not None else None,
+            "has_live_gps": t_has_gps,
         })
 
     # 3. Orders assigned to this operator or matching zone
@@ -256,6 +268,7 @@ def get_my_operator_hub(
             joinedload(Order.delivery_location),
             joinedload(Order.allocation).joinedload(Allocation.driver).joinedload(Driver.user),
             joinedload(Order.allocation).joinedload(Allocation.tanker),
+            joinedload(Order.allocation).joinedload(Allocation.delivery),
         )
         .filter((Order.assigned_operator_id == op.id) | (Order.zone == op.zone))
         .order_by(Order.created_at.desc())
@@ -265,16 +278,31 @@ def get_my_operator_hub(
     for o in orders_q:
         alloc_data = None
         if o.allocation:
+            drv = o.allocation.driver
+            tnk = o.allocation.tanker
+            deliv = o.allocation.delivery
+            drv_has_gps = bool(drv and drv.current_latitude is not None and drv.current_longitude is not None)
+            tnk_has_gps = bool(tnk and tnk.current_latitude is not None and tnk.current_longitude is not None)
+            live_lat = float(drv.current_latitude) if drv_has_gps else (float(tnk.current_latitude) if tnk_has_gps else None)
+            live_lon = float(drv.current_longitude) if drv_has_gps else (float(tnk.current_longitude) if tnk_has_gps else None)
             alloc_data = {
                 "id": o.allocation.id,
                 "tanker_id": o.allocation.tanker_id,
-                "tanker_number": o.allocation.tanker.vehicle_number if o.allocation.tanker else None,
+                "tanker_number": tnk.vehicle_number if tnk else None,
                 "driver_id": o.allocation.driver_id,
-                "driver_name": o.allocation.driver.user.name if (o.allocation.driver and o.allocation.driver.user) else None,
-                "estimated_travel_min": o.allocation.estimated_travel_min,
+                "driver_name": drv.user.name if (drv and drv.user) else None,
+                "driver_phone": drv.user.phone if (drv and drv.user) else None,
+                "driver_coords": {"lat": live_lat, "lon": live_lon} if live_lat is not None else None,
+                "has_live_gps": drv_has_gps or tnk_has_gps,
+                "last_gps_update": drv.updated_at.isoformat() if (drv_has_gps and drv.updated_at) else None,
+                "estimated_distance_km": float(o.allocation.estimated_distance_km) if o.allocation.estimated_distance_km else None,
+                "estimated_travel_min": deliv.estimated_travel_min if (deliv and deliv.estimated_travel_min) else o.allocation.estimated_travel_min,
+                "delivery_status": deliv.delivery_status if deliv else o.status,
+                "route_geometry": deliv.route_geometry if (deliv and deliv.route_geometry) else o.allocation.route_geometry,
                 "allocation_status": o.allocation.allocation_status,
             }
 
+        loc_lat, loc_lon, loc_area = _resolve_order_coords(o)
         orders_list.append({
             "id": o.id,
             "customer_id": o.customer_id,
@@ -292,9 +320,11 @@ def get_my_operator_hub(
             "delivery_location": {
                 "id": o.delivery_location.id if o.delivery_location else None,
                 "address": o.delivery_location.address if o.delivery_location else "Bangalore",
-                "area": o.delivery_location.area if o.delivery_location else op.zone,
+                "area": loc_area or (o.delivery_location.area if o.delivery_location else op.zone),
                 "city": o.delivery_location.city if o.delivery_location else "Bangalore",
-            } if o.delivery_location else None,
+                "latitude": loc_lat,
+                "longitude": loc_lon,
+            },
             "allocation": alloc_data,
         })
 
@@ -497,17 +527,24 @@ def operator_assign_driver(
         old_alloc.cancelled_at = datetime.utcnow()
         old_alloc.cancellation_reason = "Re-assigned by Operator"
 
+    # Compute real OSRM distance, travel time, and polyline geometry
+    t_lat, t_lon = resolve_tanker_coordinates(tanker, db)
+    dest_lat, dest_lon, _ = _resolve_order_coords(order)
+    geom = get_route_geometry([(t_lat, t_lon), (dest_lat, dest_lon)])
+
     # Create new Allocation
     allocation = Allocation(
         order_id=order.id,
         tanker_id=tanker.id,
         driver_id=driver.id,
-        estimated_distance_km=8.5,
-        estimated_travel_min=25,
+        estimated_distance_km=geom["distance_km"],
+        estimated_travel_min=geom["duration_min"],
         allocation_status="active",
         allocation_score=0.95,
         allocation_reason=payload.notes or f"Dispatched by regional operator for zone {order.zone or 'Bangalore'}",
         allocated_by=current_user.id,
+        route_sequence=1,
+        route_geometry=geom["coordinates"],
     )
     db.add(allocation)
     db.flush()
@@ -519,6 +556,9 @@ def operator_assign_driver(
         old_del.tanker_id = tanker.id
         old_del.driver_id = driver.id
         old_del.delivery_status = "scheduled"
+        old_del.route_sequence = 1
+        old_del.estimated_travel_min = geom["duration_min"]
+        old_del.route_geometry = geom["coordinates"]
     else:
         delivery = Delivery(
             order_id=order.id,
@@ -527,6 +567,9 @@ def operator_assign_driver(
             driver_id=driver.id,
             destination_location_id=order.delivery_location_id,
             delivery_status="scheduled",
+            route_sequence=1,
+            estimated_travel_min=geom["duration_min"],
+            route_geometry=geom["coordinates"],
         )
         db.add(delivery)
 

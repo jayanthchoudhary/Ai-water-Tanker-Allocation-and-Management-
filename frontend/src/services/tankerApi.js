@@ -20,6 +20,10 @@ const tankerApi = {
   getAvailable: async () => {
     return apiClient.get('/tankers/available');
   },
+
+  updateLocation: async (tankerId, latitude, longitude) => {
+    return apiClient.patch(`/tankers/${tankerId}/location`, { latitude, longitude });
+  },
 };
 
 export default tankerApi;

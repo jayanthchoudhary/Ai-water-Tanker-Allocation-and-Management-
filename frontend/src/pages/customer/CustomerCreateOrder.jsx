@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Droplets, MapPin, Calendar, Clock, Send, ShieldCheck, AlertOctagon, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Droplets, MapPin, Calendar, Clock, Send, ShieldCheck, AlertOctagon, CheckCircle2, ArrowRight, Search, Compass, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { mockOrders } from '../../data/mockData';
@@ -8,6 +8,7 @@ import { classifyOrderEmergency } from '../../utils/emergencyClassifier';
 import orderApi from '../../services/orderApi';
 import Modal from '../../components/common/Modal';
 import PriorityBadge from '../../components/common/PriorityBadge';
+import MapContainer from '../../components/common/MapContainer';
 
 export default function CustomerCreateOrder() {
   const { user } = useAuth();
@@ -27,6 +28,115 @@ export default function CustomerCreateOrder() {
   const [errors, setErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [evaluationResult, setEvaluationResult] = useState(null);
+  const [pinnedCoords, setPinnedCoords] = useState(null);
+  const [resolvedPlaceName, setResolvedPlaceName] = useState('');
+  const [showMapPicker, setShowMapPicker] = useState(true);
+  const [geocoding, setGeocoding] = useState(false);
+  const [suggestions, setSuggestions] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const skipAutoGeocodeRef = useRef(false);
+
+  // Auto-suggest and auto-pin location as the user types their delivery address
+  useEffect(() => {
+    const query = form.address.trim();
+    if (query.length < 3 || skipAutoGeocodeRef.current) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const suggestTimer = setTimeout(async () => {
+      try {
+        const res = await orderApi.suggestLocations(query, 5);
+        if (!cancelled && Array.isArray(res?.data?.suggestions)) {
+          setSuggestions(res.data.suggestions);
+          setShowSuggestions(res.data.suggestions.length > 0);
+        }
+      } catch {
+        // Non-blocking suggestion lookup
+      }
+    }, 450);
+
+    const geocodeTimer = setTimeout(async () => {
+      setGeocoding(true);
+      try {
+        const res = await orderApi.geocode(query);
+        if (!cancelled && res?.data?.lat && res?.data?.lon) {
+          setPinnedCoords({ lat: res.data.lat, lng: res.data.lon });
+          setResolvedPlaceName(res.data.display_name || `${res.data.area}, ${res.data.city}`);
+        }
+      } catch {
+        // User can still click or drag the map pin manually
+      } finally {
+        if (!cancelled) setGeocoding(false);
+      }
+    }, 700);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(suggestTimer);
+      clearTimeout(geocodeTimer);
+    };
+  }, [form.address]);
+
+  const handleSelectSuggestion = (item) => {
+    skipAutoGeocodeRef.current = true;
+    const chosenLabel = item.display_name || `${item.area}, ${item.city}`;
+    setForm(prev => ({ ...prev, address: chosenLabel }));
+    if (errors.address) setErrors(prev => ({ ...prev, address: undefined }));
+    setPinnedCoords({ lat: item.lat, lng: item.lon });
+    setResolvedPlaceName(chosenLabel);
+    setShowMapPicker(true);
+    setShowSuggestions(false);
+  };
+
+  const handleUseCurrentGps = () => {
+    if (!navigator.geolocation) {
+      error('Browser GPS location is unavailable; click the map to drop your exact pin.');
+      return;
+    }
+    setGeocoding(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        skipAutoGeocodeRef.current = true;
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        setPinnedCoords({ lat, lng });
+        setResolvedPlaceName('Current Device GPS Pin');
+        setShowMapPicker(true);
+        setShowSuggestions(false);
+        setGeocoding(false);
+        success(`Pinned your GPS coordinates (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
+      },
+      () => {
+        setGeocoding(false);
+        error('Could not read GPS from browser. Type your landmark or click on the map to pin.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
+  const handleGeocodeAddress = async () => {
+    if (!form.address.trim()) {
+      error('Enter an address first to locate on map');
+      return;
+    }
+    setGeocoding(true);
+    try {
+      const res = await orderApi.geocode(form.address.trim());
+      if (res?.data?.lat && res?.data?.lon) {
+        setPinnedCoords({ lat: res.data.lat, lng: res.data.lon });
+        setResolvedPlaceName(res.data.display_name || `${res.data.area}, ${res.data.city}`);
+        setShowMapPicker(true);
+        setShowSuggestions(false);
+        success(`Located: ${res.data.display_name || res.data.area} (${res.data.lat.toFixed(4)}, ${res.data.lon.toFixed(4)})`);
+      }
+    } catch {
+      error('Could not geocode address right now; you can click directly on the map.');
+      setShowMapPicker(true);
+    } finally {
+      setGeocoding(false);
+    }
+  };
 
   const validate = () => {
     const e = {};
@@ -67,6 +177,7 @@ export default function CustomerCreateOrder() {
         priority: form.priority,
         requested_datetime: new Date(`${form.date}T${form.time || '10:00'}:00`).toISOString(),
         special_notes: form.notes || '',
+        ...(pinnedCoords ? { latitude: pinnedCoords.lat, longitude: pinnedCoords.lng } : {}),
       };
       const res = await orderApi.create(payload);
       if (res?.data?.id) {
@@ -83,8 +194,8 @@ export default function CustomerCreateOrder() {
       customerName: user?.name || 'Customer',
       quantity: Number(form.quantity),
       location: {
-        lat: 13.0827,
-        lng: 80.2707,
+        lat: pinnedCoords?.lat ?? 12.9716,
+        lng: pinnedCoords?.lng ?? 77.5946,
         address: form.address,
       },
       purpose: form.purpose,
@@ -144,19 +255,143 @@ export default function CustomerCreateOrder() {
             <p className="text-[10px] text-gray-400 mt-1">Min: 1,000 L · Max: 25,000 L</p>
           </div>
 
-          {/* Address */}
-          <div>
-            <label className="form-label flex items-center gap-1.5">
-              <MapPin size={14} className="text-navy-500" /> Delivery Address *
-            </label>
+          {/* Address + Exact OpenStreetMap Pin Picker */}
+          <div className="relative">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+              <label className="form-label flex items-center gap-1.5 mb-0">
+                <MapPin size={14} className="text-navy-500" /> Delivery Address &amp; Exact Map Pin *
+              </label>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleUseCurrentGps}
+                  disabled={geocoding}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline cursor-pointer"
+                >
+                  <Compass size={12} /> Use My GPS
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGeocodeAddress}
+                  disabled={geocoding}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-navy-700 hover:text-navy-900 underline cursor-pointer"
+                >
+                  <Search size={12} /> {geocoding ? 'Pinning...' : 'Pin Address'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMapPicker(v => !v)}
+                  className="text-[11px] font-semibold text-blue-600 hover:text-blue-800 underline cursor-pointer"
+                >
+                  {showMapPicker ? 'Hide Map' : 'Show Map'}
+                </button>
+              </div>
+            </div>
             <textarea
               className={`form-textarea ${errors.address ? 'border-red-400 focus:ring-red-300' : ''}`}
               rows={2}
               value={form.address}
-              onChange={e => update('address', e.target.value)}
-              placeholder="Enter complete delivery address (street, area, landmark, pincode)..."
+              onChange={e => {
+                skipAutoGeocodeRef.current = false;
+                if (e.target.value.trim().length < 3) {
+                  setSuggestions([]);
+                  setShowSuggestions(false);
+                }
+                update('address', e.target.value);
+              }}
+              onFocus={() => {
+                if (suggestions.length > 0) setShowSuggestions(true);
+              }}
+              placeholder="Type your building, street, landmark, or area (e.g. VBHC Vaibhava, Electronic City) — pin updates automatically..."
             />
             {errors.address && <p className="text-xs text-red-500 mt-1">{errors.address}</p>}
+
+            {/* Live Address Autocomplete Suggestions */}
+            {showSuggestions && suggestions.length > 0 && (
+              <div className="mt-1 rounded-lg border border-gray-200 bg-white shadow-lg overflow-hidden z-20 relative">
+                <div className="flex items-center justify-between px-3 py-1.5 bg-gray-50 border-b border-gray-100">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+                    Suggested Exact Locations (Click to Pin)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSuggestions(false)}
+                    className="text-gray-400 hover:text-gray-600"
+                    title="Close suggestions"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="divide-y divide-gray-100 max-h-48 overflow-y-auto">
+                  {suggestions.map((s, idx) => (
+                    <button
+                      key={`${s.lat}-${s.lon}-${idx}`}
+                      type="button"
+                      onClick={() => handleSelectSuggestion(s)}
+                      className="w-full text-left px-3 py-2 hover:bg-blue-50/70 transition-colors flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-gray-900 truncate">{s.display_name}</p>
+                        <p className="text-[10px] text-gray-500">
+                          {s.area}{s.city ? `, ${s.city}` : ''} · {s.lat.toFixed(5)}, {s.lon.toFixed(5)}
+                        </p>
+                      </div>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold shrink-0">
+                        Pin
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {pinnedCoords ? (
+              <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2">
+                <p className="text-[11px] text-emerald-800 truncate">
+                  <span className="font-semibold">Pinned Delivery Point:</span> {resolvedPlaceName || form.address}
+                </p>
+                <span className="text-[11px] font-mono font-semibold text-emerald-900 shrink-0">
+                  {pinnedCoords.lat.toFixed(5)}, {pinnedCoords.lng.toFixed(5)}
+                </span>
+              </div>
+            ) : (
+              <p className="text-[11px] text-gray-500 mt-1">
+                Start typing your address or click directly on the map below to drop your exact delivery pin.
+              </p>
+            )}
+
+            {showMapPicker && (
+              <div className="mt-2 space-y-1">
+                <MapContainer
+                  height="260px"
+                  center={[12.9716, 77.5946]}
+                  zoom={pinnedCoords ? 16 : 11}
+                  markers={pinnedCoords ? [{
+                    lat: pinnedCoords.lat,
+                    lng: pinnedCoords.lng,
+                    type: 'customer',
+                    label: 'Your Delivery Pin',
+                    title: 'Exact Delivery Location',
+                    subtitle: resolvedPlaceName || form.address,
+                    draggable: true,
+                    openPopup: true,
+                    onDragEnd: ({ lat, lng }) => {
+                      setPinnedCoords({ lat, lng });
+                      setResolvedPlaceName('Adjusted Delivery Pin');
+                    },
+                  }] : []}
+                  onMapClick={({ lat, lng }) => {
+                    const cleanLat = Number(lat.toFixed(6));
+                    const cleanLng = Number(lng.toFixed(6));
+                    setPinnedCoords({ lat: cleanLat, lng: cleanLng });
+                    setResolvedPlaceName('Pinned Directly on Map');
+                  }}
+                />
+                <p className="text-[10px] text-gray-500">
+                  Tip: Drag the green pin or click anywhere on the OpenStreetMap map to fine-tune the exact tanker drop-off spot.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Purpose + Requested Priority */}
