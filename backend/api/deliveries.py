@@ -8,6 +8,7 @@ from core.database import get_db
 from core.deps import get_current_user
 from models.models import Allocation, Delivery, Driver, Operator, Order, OrderStatusHistory, Tanker
 from models.user import User
+from services.auto_dispatch_service import auto_dispatch_waiting_orders
 from services.geocoding_service import resolve_tanker_coordinates
 from services.osrm_service import get_route_geometry
 from services.route_optimizer import _resolve_order_coords
@@ -282,6 +283,15 @@ def update_delivery_status(
             tanker = db.query(Tanker).filter(Tanker.id == delivery.tanker_id).first()
             if tanker:
                 tanker.status = "available"
+
+        if remaining_driver_stops == 0 and remaining_tanker_stops == 0:
+            db.flush()
+            auto_dispatch_waiting_orders(
+                db=db,
+                changed_by_user_id=current_user.id,
+                limit=1,
+                commit=False,
+            )
 
     if body.get("actual_quantity_litres"):
         delivery.actual_quantity_litres = body["actual_quantity_litres"]

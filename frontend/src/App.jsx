@@ -9,7 +9,6 @@ import LoginPage from './pages/auth/LoginPage';
 // Admin Pages
 import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminOrders from './pages/admin/AdminOrders';
-import AdminTankers from './pages/admin/AdminTankers';
 import AdminDrivers from './pages/admin/AdminDrivers';
 import AdminAllocations from './pages/admin/AdminAllocations';
 import AdminTracking from './pages/admin/AdminTracking';
@@ -53,7 +52,6 @@ function App() {
         <Route path="/admin" element={<AppLayout allowedRole="admin" />}>
           <Route index element={<AdminDashboard />} />
           <Route path="orders" element={<AdminOrders />} />
-          <Route path="tankers" element={<AdminTankers />} />
           <Route path="drivers" element={<AdminDrivers />} />
           <Route path="allocations" element={<AdminAllocations />} />
           <Route path="tracking" element={<AdminTracking />} />
@@ -88,7 +86,8 @@ function App() {
         <Route path="/operator" element={<AppLayout allowedRole="operator" />}>
           <Route index element={<OperatorDashboard />} />
           <Route path="orders" element={<OperatorOrders />} />
-          <Route path="fleet" element={<OperatorFleet />} />
+          <Route path="tankers" element={<OperatorFleet initialTab="tankers" />} />
+          <Route path="fleet" element={<OperatorFleet initialTab="drivers" />} />
           <Route path="tracking" element={<OperatorTracking />} />
           <Route path="profile" element={<ProfilePage />} />
         </Route>

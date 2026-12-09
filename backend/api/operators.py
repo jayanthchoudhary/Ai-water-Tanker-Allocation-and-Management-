@@ -10,95 +10,23 @@ from models.models import (
     Allocation, Delivery, OrderStatusHistory, Location
 )
 from models.user import User
+from services.auto_dispatch_service import (
+    BANGALORE_ZONES,
+    auto_confirm_and_dispatch_order,
+    auto_dispatch_waiting_orders,
+    detect_zone_from_text,
+)
+from services.fleet_rules import (
+    assign_driver_to_tanker_for_today,
+    is_driver_online,
+    is_tanker_locked_today,
+    release_expired_daily_tanker_locks,
+)
 from services.geocoding_service import resolve_tanker_coordinates
 from services.osrm_service import get_route_geometry
 from services.route_optimizer import _resolve_order_coords
 
 router = APIRouter()
-
-BANGALORE_ZONES = [
-    {
-        "zone": "Chandapura",
-        "description": "South Bangalore - Anekal Taluk Hub",
-        "coverage_areas": "Chandapura Circle, Suryacity, Anekal Road, Iggalur, Attibele, VBHC Vaibhava",
-        "keywords": ["chandapura", "chandapur", "suryacity", "surya city", "anekal", "iggalur", "attibele", "vbhc", "vaibhava"],
-        "default_depot": "Chandapura Main Junction Depot, Hosur Road",
-    },
-    {
-        "zone": "Electronic City",
-        "description": "IT Industrial Corridor & Residential Tech Parks",
-        "coverage_areas": "Phase 1, Phase 2, Doddathoguru, Neeladri Nagar, Bettadasanapura, Celebrity Paradise",
-        "keywords": ["electronic city", "electronic-city", "electroniccity", "ecity", "e-city", "doddathoguru", "neeladri", "bettadasanapura", "phase 1", "phase 2"],
-        "default_depot": "Electronic City Phase 1 Water Terminal, Bangalore",
-    },
-    {
-        "zone": "Whitefield",
-        "description": "East Tech Corridor & Residential Hub",
-        "coverage_areas": "ITPL, Kadugodi, Hope Farm, Kundalahalli, Brookefield, Hoodi, Vydehi",
-        "keywords": ["whitefield", "itpl", "kadugodi", "hope farm", "kundalahalli", "brookefield", "hoodi", "vydehi"],
-        "default_depot": "Whitefield Kadugodi Depot, East Bangalore",
-    },
-    {
-        "zone": "Koramangala",
-        "description": "Central-South Commercial & Residential Area",
-        "coverage_areas": "Block 1-8, Ejipura, ST Bed, Sony World Junction, Adugodi",
-        "keywords": ["koramangala", "ejipura", "st bed", "sony world", "adugodi"],
-        "default_depot": "Koramangala 80ft Road Terminal, Bangalore",
-    },
-    {
-        "zone": "HSR Layout",
-        "description": "South-East Residential & Startup Hub",
-        "coverage_areas": "Sectors 1-7, Agara Lake Road, 27th Main, Silk Board Junction",
-        "keywords": ["hsr", "hsr layout", "sector 1", "sector 2", "sector 3", "sector 4", "agara", "silk board"],
-        "default_depot": "HSR Layout Sector 2 Sub-Depot",
-    },
-    {
-        "zone": "Sarjapur Road",
-        "description": "High-Density Residential & Lake Belt Hub",
-        "coverage_areas": "Bellandur, Carmelaram, Kaikondrahalli, Kasavanahalli, Haralur Road",
-        "keywords": ["sarjapur", "bellandur", "carmelaram", "kaikondrahalli", "kasavanahalli", "haralur"],
-        "default_depot": "Sarjapur Road Carmelaram Water Point",
-    },
-    {
-        "zone": "BTM Layout",
-        "description": "South Transit & Residential Corridor",
-        "coverage_areas": "BTM 1st & 2nd Stage, Tavarekere, Madiwala, Bannerghatta Link",
-        "keywords": ["btm", "btm layout", "tavarekere", "madiwala"],
-        "default_depot": "BTM 2nd Stage Water Storage Depot",
-    },
-    {
-        "zone": "Marathahalli",
-        "description": "Outer Ring Road Tech & Residential Corridor",
-        "coverage_areas": "Marathahalli Bridge, Munnekollal, Spice Garden, HAL Old Airport Road",
-        "keywords": ["marathahalli", "munnekollal", "spice garden", "hal"],
-        "default_depot": "Marathahalli ORR Junction Water Hub",
-    },
-    {
-        "zone": "Jayanagar / JP Nagar",
-        "description": "South Heritage & Residential Area",
-        "coverage_areas": "Jayanagar 1st-9th Block, JP Nagar Phases 1-8, Banashankari",
-        "keywords": ["jayanagar", "jp nagar", "banashankari", "bannerghatta road"],
-        "default_depot": "South Bangalore Jayanagar Regional Hub",
-    },
-    {
-        "zone": "Hebbal / Yelahanka",
-        "description": "North Bangalore Airport Corridor Hub",
-        "coverage_areas": "Hebbal Flyover, Manyata Tech Park, Sahakarnagar, Yelahanka New Town",
-        "keywords": ["hebbal", "yelahanka", "manyata", "sahakarnagar"],
-        "default_depot": "North Bangalore Hebbal Water Terminal",
-    },
-]
-
-
-def detect_zone_from_text(text: str) -> Optional[str]:
-    if not text:
-        return None
-    lower = text.lower()
-    for z in BANGALORE_ZONES:
-        for kw in z["keywords"]:
-            if kw in lower:
-                return z["zone"]
-    return None
 
 
 # ── Schemas ────────────────────────────────────────────────────────────────
@@ -131,9 +59,25 @@ class OperatorOut(BaseModel):
     operating_radius_km: float
     status: str
     active_drivers_count: int = 0
+    available_drivers_count: int = 0
     active_tankers_count: int = 0
+    available_tankers_count: int = 0
     pending_orders_count: int = 0
     created_at: datetime
+
+
+def _hub_driver_filter(op: Operator):
+    """Drivers strictly belonging to this operator hub (or unassigned in this exact zone)."""
+    return (Driver.assigned_operator_id == op.id) | (
+        (Driver.assigned_operator_id == None) & (Driver.zone == op.zone)
+    )
+
+
+def _hub_tanker_filter(op: Operator):
+    """Tankers strictly belonging to this operator hub (or unassigned in this exact zone)."""
+    return (Tanker.assigned_operator_id == op.id) | (
+        (Tanker.assigned_operator_id == None) & (Tanker.zone == op.zone)
+    )
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────
@@ -149,18 +93,19 @@ def list_operators(
     current_user: User = Depends(get_current_user),
 ):
     """List all registered operators with active fleet counts and pending order counts."""
+    if release_expired_daily_tanker_locks(db):
+        db.commit()
     operators = db.query(Operator).options(joinedload(Operator.user)).all()
     results = []
     for op in operators:
-        # Count drivers assigned to this operator or matching zone
-        drv_count = db.query(Driver).filter(
-            (Driver.assigned_operator_id == op.id) | (Driver.zone == op.zone)
-        ).count()
+        hub_drivers = db.query(Driver).filter(_hub_driver_filter(op)).all()
+        online_hub_drivers = [d for d in hub_drivers if is_driver_online(d)]
+        drv_count = len(online_hub_drivers)
+        drv_avail = sum(1 for d in online_hub_drivers if d.availability_status == "available")
 
-        # Count tankers assigned to this operator or matching zone
-        tnk_count = db.query(Tanker).filter(
-            (Tanker.assigned_operator_id == op.id) | (Tanker.zone == op.zone)
-        ).count()
+        hub_tankers = db.query(Tanker).filter(_hub_tanker_filter(op)).all()
+        tnk_count = len(hub_tankers)
+        tnk_avail = sum(1 for t in hub_tankers if t.status == "available")
 
         # Count pending/unallocated orders assigned to this operator
         order_count = db.query(Order).filter(
@@ -181,7 +126,9 @@ def list_operators(
             operating_radius_km=float(op.operating_radius_km or 15.0),
             status=op.status or "active",
             active_drivers_count=drv_count,
+            available_drivers_count=drv_avail,
             active_tankers_count=tnk_count,
+            available_tankers_count=tnk_avail,
             pending_orders_count=order_count,
             created_at=op.created_at,
         ))
@@ -205,20 +152,40 @@ def get_my_operator_hub(
     if not op:
         raise HTTPException(status_code=404, detail="Operator profile not found for this account.")
 
-    # 1. Hub Drivers: strictly assigned to this operator or matching this operator's zone
+    if release_expired_daily_tanker_locks(db):
+        db.commit()
+
+    # 1. Hub Drivers: return all hub drivers (sorted online-first) with explicit is_online flag
     drivers_q = (
         db.query(Driver)
         .options(joinedload(Driver.user))
-        .filter(
-            (Driver.assigned_operator_id == op.id) |
-            (Driver.zone == op.zone) |
-            ((Driver.assigned_operator_id == None) & (Driver.zone == None))
-        )
+        .filter(_hub_driver_filter(op))
         .all()
     )
+    online_drivers_count = sum(1 for d in drivers_q if is_driver_online(d))
+    offline_drivers_count = len(drivers_q) - online_drivers_count
+
+    # Pre-index today's assigned tanker per driver (1-to-1)
+    hub_tankers_all = (
+        db.query(Tanker)
+        .options(joinedload(Tanker.assigned_driver).joinedload(Driver.user))
+        .filter(_hub_tanker_filter(op))
+        .all()
+    )
+    tanker_by_driver_id = {
+        t.assigned_driver_id: t for t in hub_tankers_all if t.assigned_driver_id is not None
+    }
+
+    drivers_sorted = sorted(
+        drivers_q,
+        key=lambda d: (0 if is_driver_online(d) else 1, (d.user.name if d.user else "").lower()),
+    )
+
     drivers_list = []
-    for d in drivers_q:
+    for d in drivers_sorted:
+        d_is_online = is_driver_online(d)
         d_has_gps = d.current_latitude is not None and d.current_longitude is not None
+        assigned_tnk = tanker_by_driver_id.get(d.id) or db.query(Tanker).filter(Tanker.assigned_driver_id == d.id).first()
         drivers_list.append({
             "id": d.id,
             "user_id": d.user_id,
@@ -227,8 +194,12 @@ def get_my_operator_hub(
             "license_number": d.license_number,
             "experience_years": d.experience_years,
             "availability_status": d.availability_status,
+            "is_online": d_is_online,
             "zone": d.zone or op.zone,
             "assigned_operator_id": d.assigned_operator_id,
+            "assigned_tanker_id": assigned_tnk.id if assigned_tnk else None,
+            "assigned_tanker_vehicle": assigned_tnk.vehicle_number if assigned_tnk else None,
+            "is_locked_today": is_tanker_locked_today(assigned_tnk),
             "current_latitude": float(d.current_latitude) if d.current_latitude is not None else None,
             "current_longitude": float(d.current_longitude) if d.current_longitude is not None else None,
             "has_live_gps": d_has_gps,
@@ -237,14 +208,9 @@ def get_my_operator_hub(
             "total_deliveries": d.total_deliveries,
         })
 
-    # 2. Hub Tankers: explicit assigned or same zone or unassigned available tankers
-    tankers_q = (
-        db.query(Tanker)
-        .filter((Tanker.assigned_operator_id == op.id) | (Tanker.zone == op.zone) | (Tanker.assigned_operator_id == None))
-        .all()
-    )
+    # 2. Hub Tankers: strictly belonging to this operator hub
     tankers_list = []
-    for t in tankers_q:
+    for t in hub_tankers_all:
         t_has_gps = t.current_latitude is not None and t.current_longitude is not None
         tankers_list.append({
             "id": t.id,
@@ -255,6 +221,12 @@ def get_my_operator_hub(
             "fuel_type": t.fuel_type,
             "zone": t.zone or op.zone,
             "assigned_operator_id": t.assigned_operator_id,
+            "assigned_driver_id": t.assigned_driver_id,
+            "driver_name": t.assigned_driver.user.name if (t.assigned_driver and t.assigned_driver.user) else None,
+            "driver_assigned_date": str(t.driver_assigned_date) if t.driver_assigned_date else None,
+            "is_driver_locked_today": is_tanker_locked_today(t),
+            "manufacture_year": t.manufacture_year,
+            "notes": t.notes,
             "current_latitude": float(t.current_latitude) if t.current_latitude is not None else None,
             "current_longitude": float(t.current_longitude) if t.current_longitude is not None else None,
             "has_live_gps": t_has_gps,
@@ -332,7 +304,7 @@ def get_my_operator_hub(
     pending_count = sum(1 for o in orders_list if o["status"] in ("pending", "confirmed"))
     active_deliveries = sum(1 for o in orders_list if o["status"] in ("allocated", "in_transit"))
     delivered_count = sum(1 for o in orders_list if o["status"] == "delivered")
-    available_drivers_count = sum(1 for d in drivers_list if d["availability_status"] == "available")
+    available_drivers_count = sum(1 for d in drivers_list if d["is_online"] and d["availability_status"] == "available")
     available_tankers_count = sum(1 for t in tankers_list if t["status"] == "available")
 
     return {
@@ -355,9 +327,12 @@ def get_my_operator_hub(
             "completed_deliveries": delivered_count,
             "total_zone_orders": len(orders_list),
             "available_drivers": available_drivers_count,
+            "online_drivers": online_drivers_count,
+            "offline_drivers": offline_drivers_count,
             "available_tankers": available_tankers_count,
             "total_drivers": len(drivers_list),
             "total_tankers": len(tankers_list),
+            "total_capacity_litres": sum(int(t.get("capacity_litres") or 0) for t in tankers_list),
         },
         "orders": orders_list,
         "drivers": drivers_list,
@@ -404,13 +379,26 @@ def route_order_to_operator(
     db.commit()
     db.refresh(order)
 
+    # Automatically assign best available driver & tanker for the confirmed hub
+    auto_res = auto_confirm_and_dispatch_order(
+        order_id=order.id,
+        changed_by_user_id=current_user.id,
+        db=db,
+        operator_override_id=op.id,
+        commit=True,
+    )
+
     return {
         "success": True,
-        "message": f"Order #{order.id} successfully routed to {op.zone} regional operator ({operator_name}).",
+        "message": auto_res.get("message") or f"Order #{order.id} successfully routed to {op.zone} regional operator ({operator_name}).",
         "order_id": order.id,
         "operator_id": op.id,
         "operator_name": operator_name,
         "zone": op.zone,
+        "dispatched": auto_res.get("dispatched", False),
+        "driver_name": auto_res.get("driver_name"),
+        "tanker_vehicle": auto_res.get("tanker_vehicle"),
+        "order_status": auto_res.get("order_status", order.status),
     }
 
 
@@ -420,72 +408,43 @@ def auto_route_orders_to_operators(
     current_user: User = Depends(require_admin),
 ):
     """
-    Admin runs smart geo-matching to automatically route all unassigned orders
-    to their regional Bangalore Operator based on delivery address keywords.
+    Admin triggers zero-touch end-to-end automation:
+    matches all waiting orders to their closest active Regional Operator Hub
+    AND auto-assigns available drivers & tankers immediately.
     """
-    operators = db.query(Operator).options(joinedload(Operator.user)).filter(Operator.status == "active").all()
+    operators = db.query(Operator).filter(Operator.status == "active").all()
     if not operators:
         raise HTTPException(
             status_code=400,
             detail="No active operators registered yet. Please register operators for Bangalore zones first."
         )
 
-    # Build lookup map: zone name -> Operator
-    zone_op_map = {op.zone.strip().lower(): op for op in operators}
-
-    # Find unassigned pending/confirmed orders
-    unassigned_orders = (
-        db.query(Order)
-        .options(joinedload(Order.delivery_location))
-        .filter(Order.assigned_operator_id == None, Order.status.in_(["pending", "confirmed"]))
-        .all()
+    summary = auto_dispatch_waiting_orders(
+        db=db,
+        changed_by_user_id=current_user.id,
+        commit=True,
     )
-
-    routed = []
-    skipped = []
-
-    for o in unassigned_orders:
-        addr = ""
-        if o.delivery_location:
-            addr = f"{o.delivery_location.address or ''} {o.delivery_location.area or ''}"
-        notes = o.special_notes or ""
-        full_text = f"{addr} {notes}".strip()
-
-        detected = detect_zone_from_text(full_text)
-        assigned_op = None
-        if detected and detected.strip().lower() in zone_op_map:
-            assigned_op = zone_op_map[detected.strip().lower()]
-        elif operators:
-            # Fallback to closest available operator or default operator
-            assigned_op = operators[0]
-            detected = assigned_op.zone
-
-        if assigned_op:
-            o.assigned_operator_id = assigned_op.id
-            o.zone = detected or assigned_op.zone
-            db.add(OrderStatusHistory(
-                order_id=o.id,
-                previous_status=o.status,
-                new_status=o.status,
-                changed_by=current_user.id,
-                change_reason=f"AI Auto-routed to {assigned_op.zone} Operator ({assigned_op.user.name if assigned_op.user else 'Hub'})",
-            ))
-            routed.append({
-                "order_id": o.id,
-                "zone": o.zone,
-                "operator_id": assigned_op.id,
-                "operator_name": assigned_op.user.name if assigned_op.user else f"Hub #{assigned_op.id}",
-            })
-        else:
-            skipped.append(o.id)
-
-    db.commit()
+    routed_orders = [
+        {
+            "order_id": r["order_id"],
+            "zone": r.get("zone"),
+            "operator_id": r.get("operator_id"),
+            "operator_name": r.get("operator_name"),
+            "dispatched": r.get("dispatched", False),
+            "driver_name": r.get("driver_name"),
+            "tanker_vehicle": r.get("tanker_vehicle"),
+        }
+        for r in summary["results"]
+    ]
     return {
         "success": True,
-        "total_unassigned": len(unassigned_orders),
-        "routed_count": len(routed),
-        "routed_orders": routed,
-        "skipped_count": len(skipped),
+        "total_unassigned": summary["processed_count"],
+        "routed_count": summary["processed_count"],
+        "dispatched_count": summary["dispatched_count"],
+        "queued_count": summary["queued_count"],
+        "routed_orders": routed_orders,
+        "skipped_count": 0,
+        "message": summary["message"],
     }
 
 
@@ -510,7 +469,7 @@ def operator_assign_driver(
     if not driver:
         raise HTTPException(status_code=404, detail="Driver not found")
 
-    tanker = db.query(Tanker).filter(Tanker.id == payload.tanker_id).first()
+    tanker = db.query(Tanker).options(joinedload(Tanker.assigned_driver).joinedload(Driver.user)).filter(Tanker.id == payload.tanker_id).first()
     if not tanker:
         raise HTTPException(status_code=404, detail="Tanker not found")
 
@@ -519,6 +478,12 @@ def operator_assign_driver(
             status_code=400,
             detail=f"Tanker capacity ({tanker.capacity_litres:,} L) is less than order quantity ({order.quantity_litres:,} L)"
         )
+
+    # Enforce online-only driver, 1-to-1 driver-to-tanker, and whole-day tanker lock
+    try:
+        assign_driver_to_tanker_for_today(tanker, driver, db, enforce_online=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
     # If order already has an active allocation, cancel the old one first
     old_alloc = db.query(Allocation).filter(Allocation.order_id == order.id, Allocation.allocation_status == "active").first()

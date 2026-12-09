@@ -28,6 +28,10 @@ const driverApi = {
   updateMyLocation: async (latitude, longitude) => {
     return apiClient.patch('/drivers/me/location', { latitude, longitude });
   },
+
+  setPresence: async (isOnline) => {
+    return apiClient.post('/drivers/me/presence', { is_online: Boolean(isOnline) });
+  },
 };
 
 export default driverApi;

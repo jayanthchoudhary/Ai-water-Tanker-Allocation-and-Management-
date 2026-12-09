@@ -70,17 +70,33 @@ export default function AdminOrders() {
   const handleAutoRoute = async () => {
     setAutoRouting(true);
     try {
-      const res = await operatorApi.autoRoute();
-      if (res.data.routed_count > 0) {
-        success(`Auto-routed ${res.data.routed_count} orders to Bangalore regional hubs!`);
+      const res = await orderApi.autoDispatchAll();
+      const dCount = res.data?.dispatched_count || 0;
+      const qCount = res.data?.queued_count || 0;
+      if (dCount > 0 || qCount > 0) {
+        success(res.data?.message || `Auto-dispatched ${dCount} order(s) to regional hubs & available drivers!`);
       } else {
-        info('No unassigned orders found to route, or no operators registered yet.');
+        info('All waiting orders are already routed and dispatched.');
       }
       fetchOrders();
     } catch (err) {
-      showError(err.response?.data?.detail || err.message || 'Auto-routing failed');
+      showError(err.response?.data?.detail || err.message || 'Auto-dispatch failed');
     } finally {
       setAutoRouting(false);
+    }
+  };
+
+  const handleAutoDispatchRow = async (row) => {
+    try {
+      const res = await orderApi.autoDispatchOrder(row.rawId || row.id);
+      if (res.data?.dispatched) {
+        success(res.data?.message || 'Order auto-confirmed & dispatched to available driver!');
+      } else {
+        info(res.data?.message || 'Confirmed in matched Regional Hub queue.');
+      }
+      fetchOrders();
+    } catch (err) {
+      showError(err.response?.data?.detail || err.message || 'Auto-dispatch failed');
     }
   };
 
@@ -109,6 +125,7 @@ export default function AdminOrders() {
     });
 
     let assignedId = `ORD-2026-${String(mockOrders.length + 1).padStart(3, '0')}`;
+    let autoInfo = null;
 
     try {
       const payload = {
@@ -123,6 +140,7 @@ export default function AdminOrders() {
       const res = await orderApi.create(payload);
       if (res?.data?.id) {
         assignedId = `ORD-2026-${String(res.data.id).padStart(3, '0')}`;
+        autoInfo = res.data.automation_info || null;
       }
     } catch (err) {
       console.warn('[AdminOrders] Failed to create in DB, fallback local:', err);
@@ -144,21 +162,25 @@ export default function AdminOrders() {
       priority: classification.priority,
       isEmergency: classification.isEmergency,
       emergencyReason: classification.reasonSummary,
-      status: 'pending',
+      status: autoInfo?.order_status || 'pending',
       notes: newOrderForm.notes ? `${newOrderForm.notes}\n${classification.reasonSummary}` : classification.reasonSummary,
-      tankerId: null,
-      driverName: null,
-      estimatedETA: null,
+      tankerId: autoInfo?.tanker_vehicle || null,
+      driverName: autoInfo?.driver_name || null,
+      estimatedETA: autoInfo?.estimated_travel_min ? `${autoInfo.estimated_travel_min} min` : null,
     };
 
     mockOrders.unshift(newOrder);
     await fetchOrders();
     setShowCreate(false);
-    success(
-      classification.isEmergency
-        ? `Order created & saved to database! Auto-classified as EMERGENCY`
-        : 'Order created & permanently stored in database.'
-    );
+    if (autoInfo?.dispatched) {
+      success(`Order created, auto-routed to ${autoInfo.zone} & dispatched to ${autoInfo.driver_name} (${autoInfo.tanker_vehicle})!`);
+    } else {
+      success(
+        classification.isEmergency
+          ? `Order created & auto-routed as EMERGENCY!`
+          : 'Order created & automatically routed to its Regional Hub!'
+      );
+    }
   };
 
   const filteredOrders = useMemo(() => {
@@ -179,27 +201,35 @@ export default function AdminOrders() {
     { key: 'location', label: 'Location', render: (_, row) => <span className="text-xs max-w-[180px] truncate block">{row.location?.address}</span> },
     {
       key: 'zone',
-      label: 'Regional Hub',
+      label: 'Hub & Auto-Fleet',
       render: (_, row) => {
-        if (row.zone || row.operatorName) {
-          return (
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-              <Compass size={11} className="text-purple-600" />
-              {row.zone || row.operatorName}
-            </span>
-          );
-        }
+        const isWaiting = ['pending', 'confirmed'].includes(row.status);
         return (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setRoutingOrder(row);
-              setSelectedOperatorId(operators[0]?.id ? String(operators[0].id) : '');
-            }}
-            className="px-2.5 py-1 text-[11px] font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg border border-purple-200 cursor-pointer flex items-center gap-1 transition-colors"
-          >
-            <Compass size={12} /> Route Hub
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(row.zone || row.operatorName) && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                <Compass size={11} className="text-purple-600" />
+                {row.zone || row.operatorName}
+              </span>
+            )}
+            {row.driverName && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                {row.driverName}
+              </span>
+            )}
+            {isWaiting && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleAutoDispatchRow(row);
+                }}
+                className="px-2.5 py-1 text-[11px] font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-lg cursor-pointer inline-flex items-center gap-1 transition-colors"
+                title="Auto-match hub & assign available driver immediately"
+              >
+                <Send size={11} /> Auto-Dispatch
+              </button>
+            )}
+          </div>
         );
       },
     },
@@ -242,7 +272,7 @@ export default function AdminOrders() {
             title="Automatically match delivery locations to regional Bangalore operators"
           >
             <Compass size={14} className={autoRouting ? 'animate-spin' : ''} />
-            {autoRouting ? 'Routing Orders...' : 'Auto-Route to Hubs'}
+            {autoRouting ? 'Auto-Dispatching...' : 'Auto-Confirm & Dispatch All'}
           </button>
           <button
             type="button"

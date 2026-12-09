@@ -315,16 +315,16 @@ export default function OperatorTracking() {
                   <div className="min-w-0">
                     <p className="font-semibold text-gray-900 truncate">{d.name}</p>
                     <p className="text-[11px] text-gray-500 truncate">
-                      {d.has_live_gps
+                      {d.is_online ? 'Online' : 'Offline'} · {d.has_live_gps
                         ? `GPS ${formatRelativeTime(d.last_gps_update) || 'Active'}`
                         : 'GPS Off'}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      d.has_live_gps ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                      d.is_online ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
                     }`}>
-                      {d.has_live_gps ? '● LIVE' : 'OFF'}
+                      {d.is_online ? '● ONLINE' : 'OFFLINE'}
                     </span>
                     {d.phone && (
                       <a href={`tel:${d.phone}`} className="p-1 rounded bg-white border border-gray-200 text-emerald-700 hover:bg-emerald-50" title={`Call ${d.name}`}>

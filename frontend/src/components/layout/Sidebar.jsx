@@ -10,7 +10,6 @@ import BrandLogo from '../common/BrandLogo';
 const adminNav = [
   { label: 'Dashboard', path: '/admin', icon: LayoutDashboard },
   { label: 'Orders', path: '/admin/orders', icon: ClipboardList },
-  { label: 'Tankers', path: '/admin/tankers', icon: Truck },
   { label: 'Drivers', path: '/admin/drivers', icon: Users },
   { label: 'Allocations', path: '/admin/allocations', icon: Zap },
   { label: 'Live Tracking', path: '/admin/tracking', icon: MapPin },
@@ -24,7 +23,8 @@ const adminNav = [
 const operatorNav = [
   { label: 'Regional Hub', path: '/operator', icon: Compass },
   { label: 'Zone Orders', path: '/operator/orders', icon: ClipboardList },
-  { label: 'Zone Fleet', path: '/operator/fleet', icon: Truck },
+  { label: 'Zone Tankers', path: '/operator/tankers', icon: Truck },
+  { label: 'Zone Fleet', path: '/operator/fleet', icon: Users },
   { label: 'Live Tracking', path: '/operator/tracking', icon: Radio },
   { label: 'Profile', path: '/operator/profile', icon: UserCircle },
 ];

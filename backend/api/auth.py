@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
-from typing import Optional
-from datetime import date, timedelta
+from typing import Optional, List
+from datetime import date, datetime, timedelta
 from core.database import get_db
 from core.config import settings
 from core.security import verify_password, hash_password, create_access_token
-from core.deps import get_current_user
+from core.deps import get_current_user, require_admin
 from models.user import User
 from models.models import Customer, Driver, Operator
 
@@ -47,6 +47,7 @@ class UserOut(BaseModel):
     status: str
     zone: Optional[str] = None
     operator_id: Optional[int] = None
+    created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -89,6 +90,12 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect password. Please try again."
         )
+
+    if any_user.role == "driver":
+        drv = db.query(Driver).filter(Driver.user_id == any_user.id).first()
+        if drv:
+            drv.last_seen_at = datetime.utcnow()
+            db.commit()
 
     token = create_access_token({"sub": any_user.id, "role": any_user.role})
     return LoginResponse(user=UserOut.model_validate(any_user), token=token)
@@ -174,22 +181,30 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
             zone=driver_zone,
             assigned_operator_id=matched_op.id if matched_op else None,
             availability_status="available",
+            is_online=False,
+            last_seen_at=None,
             rating=5.00,
             total_deliveries=0,
         )
         db.add(driver_profile)
     elif role == "operator":
+        op_zone = payload.zone.strip() if payload.zone else "Electronic City"
         operator_profile = Operator(
             user_id=new_user.id,
-            zone=payload.zone.strip() if payload.zone else "Electronic City",
+            zone=op_zone,
             city="Bangalore",
             coverage_areas=payload.coverage_areas.strip() if payload.coverage_areas else None,
-            hub_address=payload.hub_address.strip() if payload.hub_address else f"{payload.zone or 'Bangalore'} Regional Hub",
+            hub_address=payload.hub_address.strip() if payload.hub_address else f"{op_zone} Regional Hub",
             contact_phone=payload.phone.strip() if payload.phone else None,
             operating_radius_km=payload.operating_radius_km or 15.0,
             status="active",
         )
         db.add(operator_profile)
+        db.flush()
+        # Bind any existing unassigned drivers/tankers in this zone to the new hub operator
+        db.query(Driver).filter(Driver.assigned_operator_id == None, Driver.zone == op_zone).update(
+            {Driver.assigned_operator_id: operator_profile.id}, synchronize_session=False
+        )
 
     db.commit()
     db.refresh(new_user)
@@ -257,6 +272,16 @@ def update_profile(
     return current_user
 
 
+@router.get("/users", response_model=List[UserOut])
+def list_users(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    """Admin-only list of real registered users from database."""
+    return db.query(User).order_by(User.created_at.desc()).all()
+
+
 @router.post("/logout")
 def logout():
+    """Preserve driver Online state across logout until driver explicitly clicks Offline."""
     return {"message": "Logged out successfully"}

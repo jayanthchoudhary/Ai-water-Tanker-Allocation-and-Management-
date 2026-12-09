@@ -36,6 +36,12 @@ from models.models import (
     OrderStatusHistory,
     Tanker,
 )
+from services.fleet_rules import (
+    assign_driver_to_tanker_for_today,
+    is_driver_online,
+    is_tanker_locked_today,
+    release_expired_daily_tanker_locks,
+)
 from services.geocoding_service import match_known_area, resolve_tanker_coordinates
 from services.osrm_service import get_distance_duration_matrix, get_route_geometry, haversine_km
 
@@ -105,27 +111,43 @@ def _pair_tankers_and_drivers(
     available_drivers: List[Driver],
     db: Session,
 ) -> Tuple[List[PairedVehicle], List[Tanker]]:
-    """Pair each available tanker with an available driver (preferring assigned/same-zone)."""
+    """Pair each available tanker with an online available driver enforcing 1-to-1 daily locks."""
     paired: List[PairedVehicle] = []
     unpaired_tankers: List[Tanker] = []
     driver_by_id = {d.id: d for d in available_drivers}
     used_driver_ids = set()
 
-    # First pass: honor existing assigned_driver_id if available
+    # Pre-index drivers already locked to a tanker today so they are never placed on a different tanker
+    all_locked_tankers = db.query(Tanker).filter(Tanker.assigned_driver_id.isnot(None)).all()
+    driver_locked_tanker_id = {
+        t.assigned_driver_id: t.id for t in all_locked_tankers
+    }
+
+    # First pass: honor existing assigned_driver_id if available (and keep locked tankers exclusive)
     remaining_tankers: List[Tanker] = []
     for t in available_tankers:
         t_lat, t_lon = resolve_tanker_coordinates(t, db)
-        if t.assigned_driver_id and t.assigned_driver_id in driver_by_id and t.assigned_driver_id not in used_driver_ids:
-            drv = driver_by_id[t.assigned_driver_id]
-            used_driver_ids.add(drv.id)
-            paired.append(PairedVehicle(tanker=t, driver=drv, start_lat=t_lat, start_lon=t_lon))
+        if t.assigned_driver_id is not None:
+            if t.assigned_driver_id in driver_by_id and t.assigned_driver_id not in used_driver_ids:
+                drv = driver_by_id[t.assigned_driver_id]
+                used_driver_ids.add(drv.id)
+                paired.append(PairedVehicle(tanker=t, driver=drv, start_lat=t_lat, start_lon=t_lon))
+            elif is_tanker_locked_today(t):
+                # Locked to a driver for today who is currently unavailable/offline -> do not reassign
+                unpaired_tankers.append(t)
+            else:
+                unpaired_tankers.append(t)
         else:
             remaining_tankers.append(t)
 
-    # Second pass: dynamically match remaining tankers with best available drivers
+    # Second pass: dynamically match remaining unlocked tankers with unlocked online available drivers
     for t in remaining_tankers:
         t_lat, t_lon = resolve_tanker_coordinates(t, db)
-        candidates = [d for d in available_drivers if d.id not in used_driver_ids]
+        candidates = [
+            d for d in available_drivers
+            if d.id not in used_driver_ids
+            and driver_locked_tanker_id.get(d.id) in (None, t.id)
+        ]
         if not candidates:
             unpaired_tankers.append(t)
             continue
@@ -197,13 +219,17 @@ def optimize_tanker_routes(
         orders_q = orders_q.filter(Order.id.in_(order_ids))
     pending_orders = orders_q.all()
 
+    release_expired_daily_tanker_locks(db)
     available_tankers = db.query(Tanker).filter(Tanker.status == "available").all()
-    available_drivers = (
-        db.query(Driver)
-        .options(joinedload(Driver.user))
-        .filter(Driver.availability_status == "available")
-        .all()
-    )
+    available_drivers = [
+        d for d in (
+            db.query(Driver)
+            .options(joinedload(Driver.user))
+            .filter(Driver.availability_status == "available")
+            .all()
+        )
+        if is_driver_online(d)
+    ]
 
     pred_ctx = _load_predicted_demand_context(db)
 
@@ -578,7 +604,7 @@ def optimize_tanker_routes(
 
         if commit:
             pv.tanker.status = "in_transit"
-            pv.tanker.assigned_driver_id = pv.driver.id
+            assign_driver_to_tanker_for_today(pv.tanker, pv.driver, db, enforce_online=True)
             pv.driver.availability_status = "on_duty"
 
         routes_out.append({

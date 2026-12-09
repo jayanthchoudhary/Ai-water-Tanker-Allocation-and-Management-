@@ -28,6 +28,14 @@ const orderApi = {
   suggestLocations: async (q, limit = 5) => {
     return apiClient.get('/orders/geocode/suggest', { params: { q, limit } });
   },
+
+  autoDispatchAll: async () => {
+    return apiClient.post('/orders/auto-dispatch');
+  },
+
+  autoDispatchOrder: async (id) => {
+    return apiClient.post(`/orders/${id}/auto-dispatch`);
+  },
 };
 
 export default orderApi;

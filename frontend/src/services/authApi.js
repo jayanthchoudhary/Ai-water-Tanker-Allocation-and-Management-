@@ -20,6 +20,10 @@ const authApi = {
   updateProfile: async (data) => {
     return apiClient.put('/auth/profile', data);
   },
+
+  listUsers: async () => {
+    return apiClient.get('/auth/users');
+  },
 };
 
 export default authApi;

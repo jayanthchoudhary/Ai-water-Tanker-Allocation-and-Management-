@@ -45,7 +45,7 @@ export default function AdminAllocations() {
     setLoading(true);
     try {
       const [ordersRes, tankersRes, driversRes, routesRes] = await Promise.allSettled([
-        orderApi.getAll({ status: 'pending' }),
+        orderApi.getAll(),
         tankerApi.getAll(),
         driverApi.getAll({ status: 'available' }),
         allocationApi.getActiveRoutes(),

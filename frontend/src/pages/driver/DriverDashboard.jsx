@@ -99,10 +99,10 @@ export default function DriverDashboard() {
                 <InfoRow label="Delivery ID" value={todaysDelivery.id} />
                 <InfoRow label="Order Code" value={todaysDelivery.order_id} />
                 <InfoRow label="Customer" value={todaysDelivery.customer_name} />
-                <InfoRow label="Water Quantity" value={`${todaysDelivery.quantity.toLocaleString()} L`} />
+                <InfoRow label="Water Quantity" value={`${(todaysDelivery.quantity || 0).toLocaleString()} L`} />
               </div>
               <div className="space-y-2">
-                <InfoRow label="Tanker" value={`${todaysDelivery.tanker_id} (${todaysDelivery.tanker_vehicle})`} />
+                <InfoRow label="Tanker" value={`${todaysDelivery.tanker_id} (${todaysDelivery.tanker_vehicle || 'Assigned'})`} />
                 <InfoRow label="Est. Distance" value={`${todaysDelivery.distance} km`} />
                 <div className="flex items-start gap-2 mt-2">
                   <MapPin size={14} className="text-navy-500 mt-0.5 flex-shrink-0" />

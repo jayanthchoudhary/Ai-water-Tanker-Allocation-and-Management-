@@ -8,6 +8,7 @@ from core.database import get_db
 from core.deps import get_current_user, require_admin
 from models.models import Allocation, Driver, Location, Tanker, Delivery, Order, Operator
 from models.user import User
+from services.fleet_rules import is_driver_online, is_tanker_locked_today, release_expired_daily_tanker_locks
 from services.geocoding_service import resolve_tanker_coordinates
 from services.osrm_service import get_route_geometry, haversine_km
 from services.route_optimizer import _resolve_order_coords
@@ -38,6 +39,7 @@ def _enrich(driver: Driver, db: Optional[Session] = None) -> dict:
     # Check if a tanker is assigned to this driver
     tanker = None
     if db:
+        release_expired_daily_tanker_locks(db)
         tanker = db.query(Tanker).filter(Tanker.assigned_driver_id == driver.id).first()
 
     d = {
@@ -47,6 +49,8 @@ def _enrich(driver: Driver, db: Optional[Session] = None) -> dict:
         "license_expiry": str(driver.license_expiry) if driver.license_expiry else None,
         "experience_years": driver.experience_years or 1,
         "availability_status": driver.availability_status,
+        "is_online": is_driver_online(driver),
+        "last_seen_at": driver.last_seen_at.isoformat() if driver.last_seen_at else None,
         "current_latitude": float(driver.current_latitude) if driver.current_latitude else None,
         "current_longitude": float(driver.current_longitude) if driver.current_longitude else None,
         "rating": float(driver.rating) if driver.rating else 5.0,
@@ -58,6 +62,8 @@ def _enrich(driver: Driver, db: Optional[Session] = None) -> dict:
         "assigned_tanker_code": f"TK-{tanker.id:03d}" if tanker else None,
         "assigned_tanker_id": tanker.id if tanker else None,
         "assigned_tanker_vehicle": tanker.vehicle_number if tanker else None,
+        "assigned_tanker_locked_today": is_tanker_locked_today(tanker),
+        "driver_assigned_date": str(tanker.driver_assigned_date) if (tanker and tanker.driver_assigned_date) else None,
         "zone": driver.zone,
         "assigned_operator_id": driver.assigned_operator_id,
         "operator_name": f"{driver.operator.user.name} ({driver.operator.zone})" if (driver.operator and driver.operator.user) else None,
@@ -81,12 +87,19 @@ def get_driver_me(
             license_number=f"DL-{current_user.id:04d}",
             experience_years=2,
             availability_status="available",
+            is_online=False,
+            last_seen_at=None,
             total_deliveries=0,
             rating=5.00,
         )
         db.add(driver)
         db.commit()
         db.refresh(driver)
+    else:
+        if driver.is_online:
+            driver.last_seen_at = datetime.utcnow()
+        release_expired_daily_tanker_locks(db)
+        db.commit()
 
     # 1. Assigned tanker check
     tanker = db.query(Tanker).filter(Tanker.assigned_driver_id == driver.id).first()
@@ -184,6 +197,9 @@ def get_driver_me(
         "license_number": driver.license_number,
         "experience_years": driver.experience_years or 1,
         "availability_status": driver.availability_status,
+        "is_online": is_driver_online(driver),
+        "assigned_tanker_locked_today": is_tanker_locked_today(tanker),
+        "driver_assigned_date": str(tanker.driver_assigned_date) if (tanker and tanker.driver_assigned_date) else None,
         "current_latitude": float(driver.current_latitude) if driver.current_latitude is not None else t_lat,
         "current_longitude": float(driver.current_longitude) if driver.current_longitude is not None else t_lon,
         "has_live_gps": driver.current_latitude is not None and driver.current_longitude is not None,
@@ -346,6 +362,31 @@ def update_driver_zone(
     }
 
 
+class DriverPresenceUpdate(BaseModel):
+    is_online: bool
+
+
+@router.post("/me/presence")
+def update_my_presence(
+    payload: DriverPresenceUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if current_user.role != "driver":
+        raise HTTPException(status_code=403, detail="Driver role required")
+    driver = db.query(Driver).filter(Driver.user_id == current_user.id).first()
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver profile not found")
+    driver.is_online = bool(payload.is_online)
+    driver.last_seen_at = datetime.utcnow() if driver.is_online else None
+    db.commit()
+    return {
+        "success": True,
+        "is_online": is_driver_online(driver),
+        "message": "You are now Online and visible to your Hub Operator." if driver.is_online else "You are now Offline.",
+    }
+
+
 @router.get("")
 def list_drivers(
     status: Optional[str] = Query(None),
@@ -353,6 +394,8 @@ def list_drivers(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    if release_expired_daily_tanker_locks(db):
+        db.commit()
     q = db.query(Driver).join(Driver.user)
     if status: q = q.filter(Driver.availability_status == status)
     if search:
@@ -363,8 +406,10 @@ def list_drivers(
 
 @router.get("/available")
 def get_available_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if release_expired_daily_tanker_locks(db):
+        db.commit()
     drivers = db.query(Driver).join(Driver.user).filter(Driver.availability_status == "available").all()
-    return [_enrich(d, db) for d in drivers]
+    return [_enrich(d, db) for d in drivers if is_driver_online(d)]
 
 
 @router.get("/{driver_id}")

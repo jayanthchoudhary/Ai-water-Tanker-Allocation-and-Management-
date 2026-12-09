@@ -35,6 +35,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    apiClient.post('/auth/logout').catch(() => {});
     localStorage.removeItem('user');
     localStorage.removeItem('auth_token');
     setUser(null);

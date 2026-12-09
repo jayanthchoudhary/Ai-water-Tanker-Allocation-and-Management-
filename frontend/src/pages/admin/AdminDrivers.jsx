@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect } from 'react';
-import { Search, Eye, X, Phone, Mail, Star, MapPin, RefreshCw, UserCheck } from 'lucide-react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import { Search, Eye, X, Phone, Mail, Star, RefreshCw, UserCheck } from 'lucide-react';
 import DataTable from '../../components/common/DataTable';
 import StatusBadge from '../../components/common/StatusBadge';
 import Modal from '../../components/common/Modal';
@@ -13,8 +13,8 @@ export default function AdminDrivers() {
   const [statusFilter, setStatusFilter] = useState('');
   const [selected, setSelected] = useState(null);
 
-  const fetchDrivers = async () => {
-    setLoading(true);
+  const fetchDrivers = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await driverApi.getAll();
       const raw = res?.data?.drivers || (Array.isArray(res?.data) ? res.data : []);
@@ -25,6 +25,7 @@ export default function AdminDrivers() {
         phone: d.phone || '—',
         licenseNumber: d.license_number || '—',
         status: d.availability_status || 'available',
+        isOnline: Boolean(d.is_online),
         assignedTanker: d.assigned_tanker || null,
         totalDeliveries: d.total_deliveries ?? 0,
         todayDeliveries: 0,
@@ -36,15 +37,17 @@ export default function AdminDrivers() {
       setDrivers(mapped);
     } catch (err) {
       console.warn('[AdminDrivers] Error fetching drivers:', err);
-      setDrivers([]);
+      if (!silent) setDrivers([]);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchDrivers();
-  }, []);
+    fetchDrivers(false);
+    const id = setInterval(() => fetchDrivers(true), 5000);
+    return () => clearInterval(id);
+  }, [fetchDrivers]);
 
   const filtered = useMemo(() => {
     let data = [...drivers];
@@ -103,7 +106,19 @@ export default function AdminDrivers() {
         </div>
       ),
     },
-    { key: 'status', label: 'Status', render: (v) => <StatusBadge status={v} /> },
+    {
+      key: 'isOnline',
+      label: 'Presence',
+      sortable: true,
+      render: (v) => (
+        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+          v ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-slate-200 text-slate-700'
+        }`}>
+          ● {v ? 'Online' : 'Offline'}
+        </span>
+      ),
+    },
+    { key: 'status', label: 'Duty Status', render: (v, row) => <StatusBadge status={row.isOnline ? v : 'offline'} /> },
     {
       key: 'actions',
       label: '',
@@ -129,7 +144,7 @@ export default function AdminDrivers() {
           <p className="text-sm text-gray-500">{filtered.length} commercial drivers registered in fleet</p>
         </div>
         <button
-          onClick={fetchDrivers}
+          onClick={() => fetchDrivers(false)}
           disabled={loading}
           className="btn btn-secondary btn-sm self-start sm:self-auto flex items-center gap-1.5 cursor-pointer"
         >

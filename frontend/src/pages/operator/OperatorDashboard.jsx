@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   Compass, MapPin, Truck, Users, Package, Clock, AlertTriangle,
   CheckCircle, ChevronRight, Send, RefreshCw, Phone, Shield
@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import operatorApi from '../../services/operatorApi';
+import orderApi from '../../services/orderApi';
 import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
 import Modal from '../../components/common/Modal';
@@ -24,29 +25,31 @@ export default function OperatorDashboard() {
   const [dispatchNotes, setDispatchNotes] = useState('');
   const [dispatching, setDispatching] = useState(false);
 
-  const fetchHubData = async () => {
-    setLoading(true);
+  const fetchHubData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await operatorApi.getMyHub();
       setHubData(res.data);
     } catch (err) {
       console.error('[OperatorDashboard] Failed to fetch hub data:', err);
-      showError(err.response?.data?.detail || 'Failed to load operator hub details');
+      if (!silent) showError(err.response?.data?.detail || 'Failed to load operator hub details');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, [showError]);
 
   useEffect(() => {
-    fetchHubData();
-  }, []);
+    fetchHubData(false);
+    const id = setInterval(() => fetchHubData(true), 4000);
+    return () => clearInterval(id);
+  }, [fetchHubData]);
 
   const openDispatchModal = (order) => {
     setSelectedOrder(order);
     setDispatchNotes('');
 
-    // Pre-select first available driver if any
-    const availDriver = hubData?.drivers?.find(d => d.availability_status === 'available');
+    // Pre-select first online available driver if any
+    const availDriver = hubData?.drivers?.find(d => d.is_online && d.availability_status === 'available');
     setSelectedDriverId(availDriver ? String(availDriver.id) : '');
 
     // Pre-select first available tanker with sufficient capacity
@@ -80,6 +83,23 @@ export default function OperatorDashboard() {
       fetchHubData();
     } catch (err) {
       showError(err.response?.data?.detail || err.message || 'Failed to dispatch driver');
+    } finally {
+      setDispatching(false);
+    }
+  };
+
+  const handleAutoDispatchOrder = async (orderId) => {
+    setDispatching(true);
+    try {
+      const res = await orderApi.autoDispatchOrder(orderId);
+      if (res.data?.dispatched) {
+        success(res.data?.message || 'Driver & tanker automatically assigned!');
+      } else {
+        showError(res.data?.message || 'No free drivers currently available.');
+      }
+      fetchHubData();
+    } catch (err) {
+      showError(err.response?.data?.detail || err.message || 'Auto-dispatch failed');
     } finally {
       setDispatching(false);
     }
@@ -143,7 +163,7 @@ export default function OperatorDashboard() {
 
           <div className="flex items-center gap-3">
             <button
-              onClick={fetchHubData}
+              onClick={() => fetchHubData(false)}
               disabled={loading}
               className="px-3.5 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer backdrop-blur-sm border border-white/15"
             >
@@ -268,11 +288,18 @@ export default function OperatorDashboard() {
 
                 <div className="shrink-0 flex items-center gap-2">
                   <button
-                    onClick={() => openDispatchModal(order)}
-                    className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm hover:shadow cursor-pointer"
+                    onClick={() => handleAutoDispatchOrder(order.id)}
+                    disabled={dispatching}
+                    className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm hover:shadow cursor-pointer"
                   >
                     <Send size={14} />
-                    Assign Driver &amp; Tanker
+                    Auto-Assign
+                  </button>
+                  <button
+                    onClick={() => openDispatchModal(order)}
+                    className="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    Manual
                   </button>
                 </div>
               </div>
@@ -372,11 +399,13 @@ export default function OperatorDashboard() {
                   </div>
                   <div className="text-right">
                     <span className={`px-2 py-0.5 text-[10px] font-bold rounded-full capitalize ${
-                      d.availability_status === 'available'
+                      !d.is_online
+                        ? 'bg-slate-200 text-slate-700'
+                        : d.availability_status === 'available'
                         ? 'bg-emerald-100 text-emerald-800'
                         : 'bg-amber-100 text-amber-800'
                     }`}>
-                      {d.availability_status.replace('_', ' ')}
+                      {!d.is_online ? '● Offline' : `● Online · ${d.availability_status.replace('_', ' ')}`}
                     </span>
                     <p className="text-[10px] text-gray-400 mt-0.5">{d.total_deliveries} deliveries</p>
                   </div>
@@ -467,15 +496,15 @@ export default function OperatorDashboard() {
               >
                 <option value="">-- Choose Commercial Driver --</option>
                 {drivers.map(d => {
-                  const isAvail = d.availability_status === 'available';
+                  const isAvail = Boolean(d.is_online) && d.availability_status === 'available';
                   return (
                     <option key={d.id} value={d.id} disabled={!isAvail}>
-                      {d.name} ({d.license_number}) — {d.availability_status.replace('_', ' ')} {d.total_deliveries ? `[${d.total_deliveries} runs]` : ''} {!isAvail ? '(Busy)' : '✓ Available'}
+                      {d.name} ({d.license_number}) — {d.is_online ? `Online · ${d.availability_status.replace('_', ' ')}` : 'Offline'} {d.total_deliveries ? `[${d.total_deliveries} runs]` : ''} {!isAvail ? '(Unavailable)' : '✓ Available'}
                     </option>
                   );
                 })}
               </select>
-              {drivers.filter(d => d.availability_status === 'available').length === 0 && (
+              {drivers.filter(d => d.is_online && d.availability_status === 'available').length === 0 && (
                 <p className="text-[11px] text-rose-600 font-medium mt-1">
                   ⚠ All hub drivers are currently on delivery or off duty.
                 </p>

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ClipboardList, Clock, Truck, Package, AlertTriangle, Droplets,
-  Plus, Zap, Eye, ArrowRight, TrendingUp, BellRing
+  Plus, Zap, Eye, ArrowRight, TrendingUp, BellRing, Compass, Users
 } from 'lucide-react';
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import KpiCard from '../../components/common/KpiCard';
@@ -14,6 +14,7 @@ import orderApi from '../../services/orderApi';
 import analyticsApi from '../../services/analyticsApi';
 import predictionApi from '../../services/predictionApi';
 import deliveryApi from '../../services/deliveryApi';
+import operatorApi from '../../services/operatorApi';
 import { mapBackendOrder } from '../../utils/orderMapper';
 
 const ORDER_STATUS_COLORS = {
@@ -39,6 +40,7 @@ export default function AdminDashboard() {
   const [demandChartData, setDemandChartData] = useState([]);
   const [tankerUtilData, setTankerUtilData] = useState([]);
   const [activeDeliveries, setActiveDeliveries] = useState([]);
+  const [operatorHubs, setOperatorHubs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeEmergencyAlert, setActiveEmergencyAlert] = useState(null);
   const [alertDismissed, setAlertDismissed] = useState(false);
@@ -46,12 +48,13 @@ export default function AdminDashboard() {
   useEffect(() => {
     const loadDashboardData = async () => {
       try {
-        const [statsRes, ordersRes, predRes, utilRes, activeDelRes] = await Promise.allSettled([
+        const [statsRes, ordersRes, predRes, utilRes, activeDelRes, opsRes] = await Promise.allSettled([
           analyticsApi.getDashboardStats(),
           orderApi.getAll(),
           predictionApi.getDailyPredictions(),
           analyticsApi.getTankerUtilization(),
           deliveryApi.getActive(),
+          operatorApi.listOperators(),
         ]);
 
         if (statsRes.status === 'fulfilled' && statsRes.value?.data) {
@@ -100,6 +103,10 @@ export default function AdminDashboard() {
             }))
           );
         }
+
+        if (opsRes.status === 'fulfilled' && Array.isArray(opsRes.value?.data)) {
+          setOperatorHubs(opsRes.value.data);
+        }
       } catch (err) {
         console.warn('[AdminDashboard] Error loading dashboard data:', err);
         setOrders([]);
@@ -109,6 +116,14 @@ export default function AdminDashboard() {
     };
 
     loadDashboardData();
+    const id = setInterval(() => {
+      operatorApi.listOperators()
+        .then(res => {
+          if (Array.isArray(res?.data)) setOperatorHubs(res.data);
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(id);
   }, []);
 
   // Auto-detect and trigger emergency order popup notification for 5-10s
@@ -172,6 +187,52 @@ export default function AdminDashboard() {
         <KpiCard title="Active Deliveries" value={stats.activeDeliveries} icon={Package} color="blue" subtitle={`${activeDeliveries.length} in workflow`} />
         <KpiCard title="Emergency Orders" value={stats.emergencyOrders} icon={AlertTriangle} color="red" subtitle="Immediate attention" />
         <KpiCard title="Forecasted Demand" value={stats.todaysDemand >= 1000 ? `${(stats.todaysDemand / 1000).toFixed(0)}K L` : `${stats.todaysDemand} L`} icon={Droplets} color="purple" subtitle="ML daily prediction" />
+      </div>
+
+      {/* Regional Operator Hubs Fleet Readiness */}
+      <div className="card">
+        <div className="card-header flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Compass size={16} className="text-purple-600" />
+            <h3 className="text-sm font-semibold text-gray-800">Regional Hubs · Available Tankers &amp; Drivers</h3>
+          </div>
+          <span className="text-xs text-gray-500 font-medium">{operatorHubs.length} Active Hub(s)</span>
+        </div>
+        <div className="card-body">
+          {operatorHubs.length === 0 ? (
+            <p className="text-xs text-gray-500 py-3">No operator hubs registered yet.</p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {operatorHubs.map(hub => (
+                <div key={hub.id} className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-gray-900 truncate">{hub.zone} Hub</p>
+                      <p className="text-[11px] text-gray-500 truncate">{hub.name}</p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">
+                      {hub.pending_orders_count ?? 0} queued
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/70 text-xs">
+                    <div className="flex items-center gap-1.5">
+                      <Truck size={13} className="text-purple-600 shrink-0" />
+                      <span>
+                        <strong className="text-gray-900">{hub.available_tankers_count ?? 0}</strong>/{hub.active_tankers_count ?? 0} tankers
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Users size={13} className="text-emerald-600 shrink-0" />
+                      <span>
+                        <strong className="text-gray-900">{hub.available_drivers_count ?? 0}</strong>/{hub.active_drivers_count ?? 0} drivers
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Charts Row */}
@@ -267,15 +328,23 @@ export default function AdminDashboard() {
                 </tr>
               </thead>
               <tbody>
-                {recentOrders.map(order => (
-                  <tr key={order.id} className="border-b border-gray-50 hover:bg-gray-50">
-                    <td className="px-4 py-2.5 font-medium text-navy-700">{order.id}</td>
-                    <td className="px-4 py-2.5 text-gray-600">{order.customerName}</td>
-                    <td className="px-4 py-2.5 text-gray-600">{order.quantity.toLocaleString()} L</td>
-                    <td className="px-4 py-2.5"><PriorityBadge priority={order.priority} /></td>
-                    <td className="px-4 py-2.5"><StatusBadge status={order.status} /></td>
+                {recentOrders.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-xs text-gray-500">
+                      No orders placed yet.
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  recentOrders.map(order => (
+                    <tr key={order.id} className="border-b border-gray-50 hover:bg-gray-50">
+                      <td className="px-4 py-2.5 font-medium text-navy-700">{order.id}</td>
+                      <td className="px-4 py-2.5 text-gray-600">{order.customerName}</td>
+                      <td className="px-4 py-2.5 text-gray-600">{(order.quantity || 0).toLocaleString()} L</td>
+                      <td className="px-4 py-2.5"><PriorityBadge priority={order.priority} /></td>
+                      <td className="px-4 py-2.5"><StatusBadge status={order.status} /></td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -327,16 +396,20 @@ export default function AdminDashboard() {
               <Link to="/admin/deliveries" className="text-xs text-navy-600 font-medium">View All →</Link>
             </div>
             <div className="divide-y divide-gray-100">
-              {activeDeliveries.map(del => (
-                <div key={del.id} className="px-4 py-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-navy-700">{del.id}</span>
-                    <StatusBadge status={del.status} size="sm" />
+              {activeDeliveries.length === 0 ? (
+                <p className="px-4 py-6 text-sm text-gray-500 text-center">No active deliveries</p>
+              ) : (
+                activeDeliveries.map(del => (
+                  <div key={del.id} className="px-4 py-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-navy-700">{del.id}</span>
+                      <StatusBadge status={del.status} size="sm" />
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">{del.driverName} → {del.customerName}</p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">{(del.quantity || 0).toLocaleString()} L · {del.distance} km</p>
                   </div>
-                  <p className="text-xs text-gray-500 mt-1">{del.driverName} → {del.customerName}</p>
-                  <p className="text-[10px] text-gray-400 mt-0.5">{del.quantity.toLocaleString()} L · {del.distance} km</p>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         </div>

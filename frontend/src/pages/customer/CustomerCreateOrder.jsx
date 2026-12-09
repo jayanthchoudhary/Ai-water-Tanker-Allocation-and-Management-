@@ -168,6 +168,7 @@ export default function CustomerCreateOrder() {
     let assignedOrderId = `ORD-2026-${String(mockOrders.length + 1).padStart(3, '0')}`;
     let isDbPersisted = false;
 
+    let automationInfo = null;
     // Send order to backend API for permanent database storage
     try {
       const payload = {
@@ -183,6 +184,15 @@ export default function CustomerCreateOrder() {
       if (res?.data?.id) {
         assignedOrderId = `ORD-2026-${String(res.data.id).padStart(3, '0')}`;
         isDbPersisted = true;
+        automationInfo = res.data.automation_info || {
+          zone: res.data.zone,
+          operator_name: res.data.operator_name,
+          order_status: res.data.status,
+          driver_name: res.data.tracking_info?.driver_name,
+          tanker_vehicle: res.data.tracking_info?.tanker_vehicle,
+          estimated_travel_min: res.data.tracking_info?.estimated_travel_min,
+          dispatched: Boolean(res.data.tracking_info?.driver_name || res.data.status === 'allocated'),
+        };
       }
     } catch (apiErr) {
       console.warn('[Order] Backend API offline or error; saved locally:', apiErr);
@@ -204,11 +214,11 @@ export default function CustomerCreateOrder() {
       priority: classification.priority,
       isEmergency: classification.isEmergency,
       emergencyReason: classification.reasonSummary,
-      status: 'pending',
+      status: automationInfo?.order_status || 'pending',
       notes: form.notes ? `${form.notes}\n${classification.reasonSummary}` : classification.reasonSummary,
-      tankerId: null,
-      driverName: null,
-      estimatedETA: null,
+      tankerId: automationInfo?.tanker_vehicle || null,
+      driverName: automationInfo?.driver_name || null,
+      estimatedETA: automationInfo?.estimated_travel_min ? `${automationInfo.estimated_travel_min} min` : null,
     };
 
     // Prepend to local orders
@@ -219,12 +229,15 @@ export default function CustomerCreateOrder() {
       orderId: assignedOrderId,
       classification,
       isDbPersisted,
+      automationInfo,
     });
 
-    if (classification.isEmergency) {
-      success('Emergency Order permanently stored in database and queued for priority dispatch!');
+    if (automationInfo?.dispatched) {
+      success(`Order auto-routed to ${automationInfo.zone || 'Hub'} & assigned to ${automationInfo.driver_name} (${automationInfo.tanker_vehicle})!`);
+    } else if (classification.isEmergency) {
+      success('Emergency Order verified & queued in Regional Hub for priority auto-dispatch!');
     } else {
-      success('Order permanently registered in database with standard priority.');
+      success('Order placed & automatically routed to its matching Regional Hub!');
     }
   };
 
@@ -530,6 +543,28 @@ export default function CustomerCreateOrder() {
                   {evaluationResult.classification.isEmergency ? '⚠ Emergency Dispatch Active' : 'Standard Routine'}
                 </span>
               </div>
+              {evaluationResult.automationInfo && (
+                <div className="pt-2 border-t border-gray-200 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-500">Auto-Matched Hub</span>
+                    <span className="font-semibold text-purple-700">
+                      {evaluationResult.automationInfo.zone || 'Regional Hub'}
+                      {evaluationResult.automationInfo.operator_name ? ` (${evaluationResult.automationInfo.operator_name})` : ''}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-500">Automated Fleet Dispatch</span>
+                    {evaluationResult.automationInfo.dispatched ? (
+                      <span className="font-semibold text-emerald-700">
+                        {evaluationResult.automationInfo.driver_name} · {evaluationResult.automationInfo.tanker_vehicle}
+                        {evaluationResult.automationInfo.estimated_travel_min ? ` (~${evaluationResult.automationInfo.estimated_travel_min} min)` : ''}
+                      </span>
+                    ) : (
+                      <span className="font-semibold text-amber-700">Confirmed in Hub Queue (Auto-assigns next free driver)</span>
+                    )}
+                  </div>
+                </div>
+              )}
               <div className="pt-2 border-t border-gray-200">
                 <span className="text-[11px] font-semibold text-gray-600 block mb-1">AI Classification Reasons:</span>
                 {evaluationResult.classification.reasons.length > 0 ? (

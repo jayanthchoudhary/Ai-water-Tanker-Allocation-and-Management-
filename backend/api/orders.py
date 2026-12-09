@@ -5,10 +5,11 @@ from pydantic import BaseModel
 from typing import Optional, Dict, Any
 from datetime import datetime
 from core.database import get_db
-from core.deps import get_current_user
+from core.deps import get_current_user, require_admin_or_operator
 from core.emergency_classifier import classify_order_emergency
 from models.models import Order, Customer, Location, OrderStatusHistory, Allocation, Operator, Driver, Delivery
 from models.user import User
+from services.auto_dispatch_service import auto_confirm_and_dispatch_order, auto_dispatch_waiting_orders
 from services.geocoding_service import geocode_address, resolve_tanker_coordinates, suggest_addresses
 from services.route_optimizer import _resolve_order_coords
 
@@ -57,6 +58,7 @@ class OrderOut(BaseModel):
     delivery_location: Optional[LocationOut] = None
     emergency_info: Optional[Dict[str, Any]] = None
     tracking_info: Optional[Dict[str, Any]] = None
+    automation_info: Optional[Dict[str, Any]] = None
 
     class Config:
         from_attributes = True
@@ -269,10 +271,77 @@ def create_order(
     db.commit()
     db.refresh(order)
 
-    # Attach dynamic classification info to response
-    order_dict = OrderOut.model_validate(order).model_dump()
+    # Fully Automated Pipeline: auto-match Regional Operator Hub + auto-assign available Driver & Tanker
+    automation_result = auto_confirm_and_dispatch_order(
+        order_id=order.id,
+        changed_by_user_id=current_user.id,
+        db=db,
+        commit=True,
+    )
+
+    order = (
+        db.query(Order)
+        .options(
+            joinedload(Order.delivery_location),
+            joinedload(Order.allocation).joinedload(Allocation.tanker),
+            joinedload(Order.allocation).joinedload(Allocation.driver).joinedload(Driver.user),
+            joinedload(Order.allocation).joinedload(Allocation.delivery),
+        )
+        .filter(Order.id == order.id)
+        .first()
+    )
+    out = _attach_order_metadata(order, db)
+    order_dict = out.model_dump()
     order_dict["emergency_info"] = classification
+    order_dict["automation_info"] = automation_result
     return order_dict
+
+
+@router.post("/auto-dispatch")
+def trigger_auto_dispatch_all(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin_or_operator),
+):
+    """Automatically match hubs and assign available drivers/tankers for all pending/confirmed orders."""
+    op_id = None
+    op_zone = None
+    if current_user.role == "operator":
+        op = db.query(Operator).filter(Operator.user_id == current_user.id).first()
+        if not op:
+            raise HTTPException(status_code=404, detail="Operator profile not found")
+        op_id = op.id
+        op_zone = op.zone
+    return auto_dispatch_waiting_orders(
+        db=db,
+        changed_by_user_id=current_user.id,
+        operator_id=op_id,
+        operator_zone=op_zone,
+        commit=True,
+    )
+
+
+@router.post("/{order_id}/auto-dispatch")
+def trigger_auto_dispatch_single(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin_or_operator),
+):
+    """Automatically match the regional hub and assign an available driver/tanker for one order."""
+    op_override = None
+    if current_user.role == "operator":
+        op = db.query(Operator).filter(Operator.user_id == current_user.id).first()
+        if op:
+            op_override = op.id
+    try:
+        return auto_confirm_and_dispatch_order(
+            order_id=order_id,
+            changed_by_user_id=current_user.id,
+            db=db,
+            operator_override_id=op_override,
+            commit=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @router.get("/geocode/suggest")

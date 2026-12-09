@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Search, Filter, Package, Send, RefreshCw, MapPin,
   AlertTriangle, Users, Truck, Eye, CheckCircle2
@@ -6,6 +6,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import operatorApi from '../../services/operatorApi';
+import orderApi from '../../services/orderApi';
 import StatusBadge from '../../components/common/StatusBadge';
 import PriorityBadge from '../../components/common/PriorityBadge';
 import Modal from '../../components/common/Modal';
@@ -27,23 +28,26 @@ export default function OperatorOrders() {
   const [selectedTankerId, setSelectedTankerId] = useState('');
   const [dispatchNotes, setDispatchNotes] = useState('');
   const [dispatching, setDispatching] = useState(false);
+  const [autoDispatching, setAutoDispatching] = useState(false);
 
-  const fetchHubData = async () => {
-    setLoading(true);
+  const fetchHubData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await operatorApi.getMyHub();
       setHubData(res.data);
     } catch (err) {
       console.error('[OperatorOrders] Failed to fetch:', err);
-      showError(err.response?.data?.detail || 'Failed to load hub orders');
+      if (!silent) showError(err.response?.data?.detail || 'Failed to load hub orders');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
-  };
+  }, [showError]);
 
   useEffect(() => {
-    fetchHubData();
-  }, []);
+    fetchHubData(false);
+    const id = setInterval(() => fetchHubData(true), 4000);
+    return () => clearInterval(id);
+  }, [fetchHubData]);
 
   const op = hubData?.operator || {};
   const orders = hubData?.orders || [];
@@ -108,6 +112,36 @@ export default function OperatorOrders() {
     }
   };
 
+  const handleAutoDispatchOrder = async (orderId) => {
+    setAutoDispatching(true);
+    try {
+      const res = await orderApi.autoDispatchOrder(orderId);
+      if (res.data?.dispatched) {
+        success(res.data?.message || 'Driver & tanker automatically assigned!');
+      } else {
+        showError(res.data?.message || 'All compatible drivers are currently busy.');
+      }
+      fetchHubData();
+    } catch (err) {
+      showError(err.response?.data?.detail || err.message || 'Auto-assign failed');
+    } finally {
+      setAutoDispatching(false);
+    }
+  };
+
+  const handleAutoDispatchAll = async () => {
+    setAutoDispatching(true);
+    try {
+      const res = await orderApi.autoDispatchAll();
+      success(res.data?.message || 'Hub queue auto-processed.');
+      fetchHubData();
+    } catch (err) {
+      showError(err.response?.data?.detail || err.message || 'Failed to auto-dispatch hub queue');
+    } finally {
+      setAutoDispatching(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Page Header */}
@@ -118,18 +152,28 @@ export default function OperatorOrders() {
             {op.zone || 'Bangalore'} Zone Water Orders
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Manage incoming orders assigned to your hub depot, dispatch drivers, and monitor delivery progress.
+            Automated Pipeline Active — incoming zone orders auto-match your hub and auto-assign available drivers.
           </p>
         </div>
 
-        <button
-          onClick={fetchHubData}
-          disabled={loading}
-          className="px-3.5 py-2 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl text-xs font-semibold text-gray-700 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer self-start sm:self-auto"
-        >
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            onClick={handleAutoDispatchAll}
+            disabled={autoDispatching}
+            className="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer disabled:opacity-60"
+          >
+            <Send size={13} className={autoDispatching ? 'animate-pulse' : ''} />
+            {autoDispatching ? 'Assigning...' : 'Auto-Assign Waiting'}
+          </button>
+          <button
+            onClick={() => fetchHubData(false)}
+            disabled={loading}
+            className="px-3.5 py-2 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl text-xs font-semibold text-gray-700 flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -261,12 +305,23 @@ export default function OperatorOrders() {
                         </button>
 
                         {(o.status === 'pending' || o.status === 'confirmed') && (
-                          <button
-                            onClick={() => openDispatchModal(o)}
-                            className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
-                          >
-                            <Send size={12} /> Dispatch
-                          </button>
+                          <>
+                            <button
+                              onClick={() => handleAutoDispatchOrder(o.id)}
+                              disabled={autoDispatching}
+                              className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors shadow-sm"
+                              title="Automatically assign best available driver & tanker"
+                            >
+                              <Send size={12} /> Auto-Assign
+                            </button>
+                            <button
+                              onClick={() => openDispatchModal(o)}
+                              className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                              title="Manual override"
+                            >
+                              Override
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -384,10 +439,10 @@ export default function OperatorOrders() {
               >
                 <option value="">-- Choose Commercial Driver --</option>
                 {drivers.map(d => {
-                  const isAvail = d.availability_status === 'available';
+                  const isAvail = Boolean(d.is_online) && d.availability_status === 'available';
                   return (
                     <option key={d.id} value={d.id} disabled={!isAvail}>
-                      {d.name} ({d.license_number}) — {d.availability_status.replace('_', ' ')} {!isAvail ? '(Busy)' : '✓ Available'}
+                      {d.name} ({d.license_number}) — {d.is_online ? `Online · ${d.availability_status.replace('_', ' ')}` : 'Offline'} {!isAvail ? '(Unavailable)' : '✓ Available'}
                     </option>
                   );
                 })}
