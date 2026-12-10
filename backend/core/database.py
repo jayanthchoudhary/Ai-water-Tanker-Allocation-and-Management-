@@ -31,8 +31,11 @@ def _create_db_engine():
     except Exception as e:
         logger.warning(f"[Database] MySQL connection not available ({e}). Using persistent SQLite database on disk.")
 
-    # 2. Permanent SQLite File Database
-    db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "water_tanker_db.sqlite3"))
+    # 2. Permanent SQLite File Database (/tmp when running on read-only Vercel serverless)
+    if os.environ.get("VERCEL"):
+        db_path = os.path.join("/tmp", "water_tanker_db.sqlite3")
+    else:
+        db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "water_tanker_db.sqlite3"))
     sqlite_url = f"sqlite:///{db_path}"
     sqlite_engine = create_engine(
         sqlite_url,

@@ -40,7 +40,8 @@ def _ensure_dirs() -> None:
 
 
 def _zone_label_from_filename(filename: str) -> str:
-    stem = Path(filename).stem  # e.g. soweki_wdd_1
+    clean_name = filename[:-3] if filename.endswith(".gz") else filename
+    stem = Path(clean_name).stem  # e.g. soweki_wdd_1
     parts = stem.split("_")
     idx = parts[-1] if parts and parts[-1].isdigit() else stem
     return f"Reservoir Zone {idx}"
@@ -57,7 +58,7 @@ def download_soweki_dataset(
     """
     _ensure_dirs()
 
-    cached_csvs = sorted(RAW_DIR.glob("soweki_wdd_*.csv"))
+    cached_csvs = sorted(list(RAW_DIR.glob("soweki_wdd_*.csv")) + list(RAW_DIR.glob("soweki_wdd_*.csv.gz")))
     downloaded_files: List[Dict[str, Any]] = []
     used_cache = False
 
@@ -89,11 +90,11 @@ def download_soweki_dataset(
                 "size_bytes": len(f_resp.content),
             })
 
-        cached_csvs = sorted(RAW_DIR.glob("soweki_wdd_*.csv"))
+        cached_csvs = sorted(list(RAW_DIR.glob("soweki_wdd_*.csv")) + list(RAW_DIR.glob("soweki_wdd_*.csv.gz")))
 
     frames: List[pd.DataFrame] = []
     for csv_path in cached_csvs:
-        df = pd.read_csv(csv_path)
+        df = pd.read_csv(csv_path, compression="infer")
         if "timestamp" not in df.columns or "value" not in df.columns:
             logger.warning("[ML DataCollector] Skipping unexpected CSV schema in %s", csv_path.name)
             continue

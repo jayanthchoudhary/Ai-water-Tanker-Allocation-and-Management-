@@ -19,14 +19,18 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from xgboost import XGBRegressor
+
+try:
+    from xgboost import XGBRegressor
+except ImportError:  # Lightweight fallback when xgboost binary is omitted in slim builds
+    XGBRegressor = None
 
 from ml.data_collector import PROCESSED_DIR, collect_demand_data
 from ml.preprocessor import (
@@ -160,17 +164,27 @@ def train_and_evaluate(
         "XGBoost": {
             "key": "xgboost",
             "estimator": lambda: TransformedTargetRegressor(
-                regressor=XGBRegressor(
-                    n_estimators=350,
-                    learning_rate=0.05,
-                    max_depth=5,
-                    subsample=0.85,
-                    colsample_bytree=0.85,
-                    reg_alpha=1.0,
-                    reg_lambda=2.0,
-                    objective="reg:squarederror",
-                    random_state=42,
-                    n_jobs=-1,
+                regressor=(
+                    XGBRegressor(
+                        n_estimators=350,
+                        learning_rate=0.05,
+                        max_depth=5,
+                        subsample=0.85,
+                        colsample_bytree=0.85,
+                        reg_alpha=1.0,
+                        reg_lambda=2.0,
+                        objective="reg:squarederror",
+                        random_state=42,
+                        n_jobs=-1,
+                    )
+                    if XGBRegressor is not None
+                    else HistGradientBoostingRegressor(
+                        max_iter=350,
+                        learning_rate=0.05,
+                        max_depth=5,
+                        l2_regularization=2.0,
+                        random_state=42,
+                    )
                 ),
                 func=np.log1p,
                 inverse_func=np.expm1,
@@ -264,6 +278,7 @@ def train_and_evaluate(
             "feature_columns": feature_cols,
         },
         BEST_MODEL_PATH,
+        compress=3,
     )
 
     metadata = {

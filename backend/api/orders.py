@@ -134,7 +134,7 @@ def list_orders(
 ):
     q = db.query(Order).options(
         joinedload(Order.delivery_location),
-        joinedload(Order.operator),
+        joinedload(Order.operator).joinedload(Operator.user),
         joinedload(Order.allocation).joinedload(Allocation.tanker),
         joinedload(Order.allocation).joinedload(Allocation.driver).joinedload(Driver.user),
         joinedload(Order.allocation).joinedload(Allocation.delivery),

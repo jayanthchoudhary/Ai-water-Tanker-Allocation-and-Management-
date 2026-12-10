@@ -166,7 +166,16 @@ def _build_feature_row(zone: str, pred_date: pd.Timestamp, history_vals: List[fl
     rs7 = float(np.std(last7, ddof=1)) if len(last7) >= 2 else 0.0
     rm14 = float(np.mean(history_vals[-14:]))
     rm30 = float(np.mean(history_vals[-30:]))
-    ewm7 = float(pd.Series(history_vals[-30:]).ewm(span=7, min_periods=1).mean().iloc[-1])
+    # Exact O(1)-allocation equivalent of pd.Series(window).ewm(span=7, min_periods=1).mean().iloc[-1]
+    ewm_window = history_vals[-30:]
+    alpha = 2.0 / 8.0
+    one_minus_alpha = 1.0 - alpha
+    weighted_sum = 0.0
+    weight_total = 0.0
+    for val in ewm_window:
+        weighted_sum = weighted_sum * one_minus_alpha + val
+        weight_total = weight_total * one_minus_alpha + 1.0
+    ewm7 = float(weighted_sum / weight_total) if weight_total > 0.0 else float(ewm_window[-1])
     same_dow_4w = float(np.mean([lag_7, lag_14, lag_21, lag_28]))
 
     return {

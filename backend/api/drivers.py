@@ -35,12 +35,21 @@ class DriverOut(BaseModel):
         from_attributes = True
 
 
-def _enrich(driver: Driver, db: Optional[Session] = None) -> dict:
+def _enrich(
+    driver: Driver,
+    db: Optional[Session] = None,
+    tanker_by_driver_id: Optional[dict] = None,
+    skip_lock_check: bool = False,
+) -> dict:
     # Check if a tanker is assigned to this driver
-    tanker = None
-    if db:
-        release_expired_daily_tanker_locks(db)
-        tanker = db.query(Tanker).filter(Tanker.assigned_driver_id == driver.id).first()
+    if tanker_by_driver_id is not None:
+        tanker = tanker_by_driver_id.get(driver.id)
+    else:
+        tanker = None
+        if db:
+            if not skip_lock_check:
+                release_expired_daily_tanker_locks(db)
+            tanker = db.query(Tanker).filter(Tanker.assigned_driver_id == driver.id).first()
 
     d = {
         "id": driver.id,
@@ -396,25 +405,75 @@ def list_drivers(
 ):
     if release_expired_daily_tanker_locks(db):
         db.commit()
-    q = db.query(Driver).join(Driver.user)
-    if status: q = q.filter(Driver.availability_status == status)
+    q = (
+        db.query(Driver)
+        .options(
+            joinedload(Driver.user),
+            joinedload(Driver.operator).joinedload(Operator.user),
+        )
+        .join(Driver.user)
+    )
+    if status:
+        q = q.filter(Driver.availability_status == status)
     if search:
         q = q.filter(Driver.user.has(User.name.ilike(f"%{search}%")))
     drivers = q.all()
-    return {"drivers": [_enrich(d, db) for d in drivers], "total": len(drivers)}
+    driver_ids = [d.id for d in drivers]
+    tanker_map = (
+        {
+            t.assigned_driver_id: t
+            for t in db.query(Tanker).filter(Tanker.assigned_driver_id.in_(driver_ids)).all()
+            if t.assigned_driver_id is not None
+        }
+        if driver_ids
+        else {}
+    )
+    return {
+        "drivers": [_enrich(d, tanker_by_driver_id=tanker_map, skip_lock_check=True) for d in drivers],
+        "total": len(drivers),
+    }
 
 
 @router.get("/available")
 def get_available_drivers(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     if release_expired_daily_tanker_locks(db):
         db.commit()
-    drivers = db.query(Driver).join(Driver.user).filter(Driver.availability_status == "available").all()
-    return [_enrich(d, db) for d in drivers if is_driver_online(d)]
+    drivers = (
+        db.query(Driver)
+        .options(
+            joinedload(Driver.user),
+            joinedload(Driver.operator).joinedload(Operator.user),
+        )
+        .join(Driver.user)
+        .filter(Driver.availability_status == "available")
+        .all()
+    )
+    online_drivers = [d for d in drivers if is_driver_online(d)]
+    driver_ids = [d.id for d in online_drivers]
+    tanker_map = (
+        {
+            t.assigned_driver_id: t
+            for t in db.query(Tanker).filter(Tanker.assigned_driver_id.in_(driver_ids)).all()
+            if t.assigned_driver_id is not None
+        }
+        if driver_ids
+        else {}
+    )
+    return [_enrich(d, tanker_by_driver_id=tanker_map, skip_lock_check=True) for d in online_drivers]
 
 
 @router.get("/{driver_id}")
 def get_driver(driver_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    driver = db.query(Driver).join(Driver.user).filter(Driver.id == driver_id).first()
+    driver = (
+        db.query(Driver)
+        .options(
+            joinedload(Driver.user),
+            joinedload(Driver.operator).joinedload(Operator.user),
+        )
+        .join(Driver.user)
+        .filter(Driver.id == driver_id)
+        .first()
+    )
     if not driver:
         raise HTTPException(status_code=404, detail="Driver not found")
     return _enrich(driver, db)

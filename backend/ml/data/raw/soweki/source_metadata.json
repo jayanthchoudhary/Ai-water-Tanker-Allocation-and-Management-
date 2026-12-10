@@ -5,7 +5,7 @@
   "license": "CC BY 4.0",
   "doi": "10.5281/zenodo.19627517",
   "api_url": "https://zenodo.org/api/records/19627517",
-  "downloaded_at_utc": "2026-12-08T18:09:34.547652+00:00",
+  "downloaded_at_utc": "2026-12-10T07:44:57.439699+00:00",
   "used_local_cache": true,
   "lookback_days": 365,
   "full_dataset_rows": 721395,
@@ -29,48 +29,48 @@
   "raw_unit": "m3/h (15-min interval outflow)",
   "files": [
     {
-      "filename": "soweki_wdd_1.csv",
-      "size_bytes": 1705711
+      "filename": "soweki_wdd_1.csv.gz",
+      "size_bytes": 321964
     },
     {
-      "filename": "soweki_wdd_10.csv",
-      "size_bytes": 2211644
+      "filename": "soweki_wdd_10.csv.gz",
+      "size_bytes": 300682
     },
     {
-      "filename": "soweki_wdd_11.csv",
-      "size_bytes": 2502516
+      "filename": "soweki_wdd_11.csv.gz",
+      "size_bytes": 367046
     },
     {
-      "filename": "soweki_wdd_2.csv",
-      "size_bytes": 2538974
+      "filename": "soweki_wdd_2.csv.gz",
+      "size_bytes": 442221
     },
     {
-      "filename": "soweki_wdd_3.csv",
-      "size_bytes": 2500993
+      "filename": "soweki_wdd_3.csv.gz",
+      "size_bytes": 441807
     },
     {
-      "filename": "soweki_wdd_4.csv",
-      "size_bytes": 1704882
+      "filename": "soweki_wdd_4.csv.gz",
+      "size_bytes": 320908
     },
     {
-      "filename": "soweki_wdd_5.csv",
-      "size_bytes": 2287875
+      "filename": "soweki_wdd_5.csv.gz",
+      "size_bytes": 322615
     },
     {
-      "filename": "soweki_wdd_6.csv",
-      "size_bytes": 2288996
+      "filename": "soweki_wdd_6.csv.gz",
+      "size_bytes": 317896
     },
     {
-      "filename": "soweki_wdd_7.csv",
-      "size_bytes": 2561790
+      "filename": "soweki_wdd_7.csv.gz",
+      "size_bytes": 486563
     },
     {
-      "filename": "soweki_wdd_8.csv",
-      "size_bytes": 2128887
+      "filename": "soweki_wdd_8.csv.gz",
+      "size_bytes": 255856
     },
     {
-      "filename": "soweki_wdd_9.csv",
-      "size_bytes": 2519106
+      "filename": "soweki_wdd_9.csv.gz",
+      "size_bytes": 464541
     }
   ]
 }

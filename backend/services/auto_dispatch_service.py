@@ -125,9 +125,18 @@ def detect_zone_from_text(text: str) -> Optional[str]:
     return None
 
 
+_OP_COORDS_CACHE: Dict[str, Tuple[float, float]] = {}
+
+
 def _resolve_operator_coords(op: Operator) -> Tuple[float, float]:
+    key = (op.hub_address or op.zone or "Bangalore").strip().lower()
+    cached = _OP_COORDS_CACHE.get(key)
+    if cached is not None:
+        return cached
     geo = geocode_address(op.hub_address or op.zone or "Bangalore", use_nominatim=False)
-    return float(geo["lat"]), float(geo["lon"])
+    coords = (float(geo["lat"]), float(geo["lon"]))
+    _OP_COORDS_CACHE[key] = coords
+    return coords
 
 
 def match_best_operator_for_order(

@@ -23,8 +23,7 @@ def on_startup():
     except Exception as exc:
         print(f"[Startup] ML warm-up skipped: {exc}")
 
-# CORS — allow React/Vite frontend
-# CORS — allow React/Vite frontend
+# CORS — allow React/Vite frontend (local + Vercel deployments)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -32,7 +31,9 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        settings.FRONTEND_ORIGIN,
     ],
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -51,6 +52,7 @@ app.include_router(operators.router,   prefix="/api/operators",   tags=["Operato
 
 # ── Health ──────────────────────────────────────────────────────────────────
 @app.get("/health", tags=["System"])
+@app.get("/api/health", tags=["System"])
 def health():
     db_ok = check_db_connection()
     return {

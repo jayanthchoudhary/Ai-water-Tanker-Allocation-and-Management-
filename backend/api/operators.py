@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
+from collections import defaultdict
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 from datetime import datetime
@@ -96,22 +98,50 @@ def list_operators(
     if release_expired_daily_tanker_locks(db):
         db.commit()
     operators = db.query(Operator).options(joinedload(Operator.user)).all()
+    if not operators:
+        return []
+
+    # Prefetch drivers, tankers, and pending order counts in 3 bulk queries (O(1) DB round-trips)
+    all_drivers = db.query(Driver).all()
+    drivers_by_op: Dict[int, List[Driver]] = defaultdict(list)
+    unassigned_drivers_by_zone: Dict[str, List[Driver]] = defaultdict(list)
+    for d in all_drivers:
+        if d.assigned_operator_id is not None:
+            drivers_by_op[d.assigned_operator_id].append(d)
+        elif d.zone:
+            unassigned_drivers_by_zone[d.zone].append(d)
+
+    all_tankers = db.query(Tanker).all()
+    tankers_by_op: Dict[int, List[Tanker]] = defaultdict(list)
+    unassigned_tankers_by_zone: Dict[str, List[Tanker]] = defaultdict(list)
+    for t in all_tankers:
+        if t.assigned_operator_id is not None:
+            tankers_by_op[t.assigned_operator_id].append(t)
+        elif t.zone:
+            unassigned_tankers_by_zone[t.zone].append(t)
+
+    pending_counts = dict(
+        db.query(Order.assigned_operator_id, func.count(Order.id))
+        .filter(
+            Order.assigned_operator_id.isnot(None),
+            Order.status.in_(["pending", "confirmed"]),
+        )
+        .group_by(Order.assigned_operator_id)
+        .all()
+    )
+
     results = []
     for op in operators:
-        hub_drivers = db.query(Driver).filter(_hub_driver_filter(op)).all()
+        hub_drivers = drivers_by_op.get(op.id, []) + unassigned_drivers_by_zone.get(op.zone, [])
         online_hub_drivers = [d for d in hub_drivers if is_driver_online(d)]
         drv_count = len(online_hub_drivers)
         drv_avail = sum(1 for d in online_hub_drivers if d.availability_status == "available")
 
-        hub_tankers = db.query(Tanker).filter(_hub_tanker_filter(op)).all()
+        hub_tankers = tankers_by_op.get(op.id, []) + unassigned_tankers_by_zone.get(op.zone, [])
         tnk_count = len(hub_tankers)
         tnk_avail = sum(1 for t in hub_tankers if t.status == "available")
 
-        # Count pending/unallocated orders assigned to this operator
-        order_count = db.query(Order).filter(
-            Order.assigned_operator_id == op.id,
-            Order.status.in_(["pending", "confirmed"])
-        ).count()
+        order_count = int(pending_counts.get(op.id, 0))
 
         results.append(OperatorOut(
             id=op.id,
@@ -175,6 +205,11 @@ def get_my_operator_hub(
     tanker_by_driver_id = {
         t.assigned_driver_id: t for t in hub_tankers_all if t.assigned_driver_id is not None
     }
+    missing_driver_ids = [d.id for d in drivers_q if d.id not in tanker_by_driver_id]
+    if missing_driver_ids:
+        for extra_t in db.query(Tanker).filter(Tanker.assigned_driver_id.in_(missing_driver_ids)).all():
+            if extra_t.assigned_driver_id is not None:
+                tanker_by_driver_id[extra_t.assigned_driver_id] = extra_t
 
     drivers_sorted = sorted(
         drivers_q,
@@ -185,7 +220,7 @@ def get_my_operator_hub(
     for d in drivers_sorted:
         d_is_online = is_driver_online(d)
         d_has_gps = d.current_latitude is not None and d.current_longitude is not None
-        assigned_tnk = tanker_by_driver_id.get(d.id) or db.query(Tanker).filter(Tanker.assigned_driver_id == d.id).first()
+        assigned_tnk = tanker_by_driver_id.get(d.id)
         drivers_list.append({
             "id": d.id,
             "user_id": d.user_id,

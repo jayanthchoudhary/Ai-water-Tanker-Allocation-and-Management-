@@ -1,0 +1,12 @@
+# Exclude local virtual environments, caches, tests, raw training CSVs, and node_modules from Vercel uploads
+backend/.venv/
+backend/tests/
+backend/ml/data/raw/
+backend/*.sqlite3
+frontend/node_modules/
+database/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.git/
+.env
